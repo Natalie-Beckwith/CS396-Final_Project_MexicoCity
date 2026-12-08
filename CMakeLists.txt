@@ -27,7 +27,7 @@ else()
 
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF) #Set this to ON if you want to use GNU++
-set(CMAKE_CXX_STANDARD 11)
+set(CMAKE_CXX_STANDARD 14)
 
 set(CMAKE_CXX_FLAGS  "${CMAKE_CXX_FLAGS} -std=c++14 -Wall -O2")
 
@@ -100,11 +100,21 @@ endif()
 
 # For OpenMP
 if(VACANCY_USE_OPENMP)
+  if(APPLE)
+    # Apple clang doesnt have OpenMP built in
+    execute_process(COMMAND brew --prefix libomp
+                    OUTPUT_VARIABLE LIBOMP_PREFIX
+                    OUTPUT_STRIP_TRAILING_WHITESPACE)
+    set(OpenMP_CXX_FLAGS "-Xpreprocessor -fopenmp -I${LIBOMP_PREFIX}/include")
+    set(OpenMP_CXX_LIB_NAMES "omp")
+    set(OpenMP_omp_LIBRARY "${LIBOMP_PREFIX}/lib/libomp.dylib")
+  endif()
   find_package(OpenMP REQUIRED)
   if(OpenMP_FOUND)
-      target_compile_options(${PUBLIC_LIB_NAME} PUBLIC
-        $<$<COMPILE_LANGUAGE:CXX>:${OPENMP_CXX_FLAGS}>
-        $<$<COMPILE_LANGUAGE:C>:${OPENMP_C_FLAGS}>)
+    target_link_libraries(${PUBLIC_LIB_NAME} PUBLIC OpenMP::OpenMP_CXX)
+    target_compile_options(${PUBLIC_LIB_NAME} PUBLIC
+      $<$<COMPILE_LANGUAGE:CXX>:${OPENMP_CXX_FLAGS}>
+      $<$<COMPILE_LANGUAGE:C>:${OPENMP_C_FLAGS}>)
   endif()
 endif()
 
