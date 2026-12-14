@@ -303,8 +303,9 @@ bool VoxelGrid::Init(const Eigen::Vector3f& bb_max,
 
   xy_slice_num_ = voxel_num_[0] * voxel_num_[1];
 
+  int voxel_size = voxel_num_.x() * voxel_num_.y() * voxel_num_.z();
   voxels_.clear();
-  voxels_.resize(voxel_num_.x() * voxel_num_.y() * voxel_num_.z());
+  voxels_.resize(voxel_size);
 
   float offset = resolution_ * 0.5f;
 
@@ -388,7 +389,38 @@ bool VoxelCarver::Init() {
     return false;
   }
   voxel_grid_ = std::make_unique<VoxelGrid>();
-  return voxel_grid_->Init(option_.bb_max, option_.bb_min, option_.resolution);
+
+
+  bool result = voxel_grid_->Init(option_.bb_max, option_.bb_min, option_.resolution);
+  const Eigen::Vector3i& voxel_num = voxel_grid_->voxel_num();
+
+  int voxel_size = voxel_num.x() * voxel_num.y() * voxel_num.z();
+  // @Natalie-Beckwith 2026: Resize the copies
+  _pos_x.resize(voxel_size);
+  _pos_y.resize(voxel_size);
+  _pos_z.resize(voxel_size);
+  _update_num.resize(voxel_size);
+  _sdf.resize(voxel_size);
+  _outside.resize(voxel_size);
+
+  // @Natalie-Beckwith 2026: Make the copies
+  int i = 0; // index in the flat arrary
+  for (int z = 0; z < voxel_num.z(); z++) {
+    for (int y = 0; y < voxel_num.y(); y++) {
+      for (int x = 0; x < voxel_num.x(); x++) {
+        Voxel* voxel = voxel_grid_->get_ptr(x, y, z);
+
+        _pos_x[i] = voxel->pos.x();
+        _pos_y[i] = voxel->pos.y();
+        _pos_z[i] = voxel->pos.z();
+        _update_num[i] = voxel->update_num;
+        _sdf[i] = voxel->sdf;
+        _outside[i] = voxel->outside;
+      }
+    }
+  }
+ 
+  return result;
 }
 
 bool VoxelCarver::Carve(const Camera& camera, const Image1b& silhouette,
@@ -433,23 +465,35 @@ bool VoxelCarver::Carve(const Camera& camera, const Eigen::Vector2i& roi_min,
   }
 
   timer.Start();
+  // @Natalie-Beckwith 2026: Looking for the maximum Signed Distance Function (SDF) value in the image
+  // SDF: A function that gives the distance from a point to the nearest surface, with the sign indicating
+  // whether the point is inside or outside the surface.
   const float max_sdf = *std::max_element(sdf.data().begin(), sdf.data().end());
   const Eigen::Vector3i& voxel_num = voxel_grid_->voxel_num();
   const Eigen::Affine3f& w2c = camera.w2c().cast<float>();
+  // @Natalie-Beckwith 2026: _OPENMP is an implementation for multi-threading on Macs
+  // Because of this, we could implement this for loop with CUDA:
 #if defined(_OPENMP) && defined(VACANCY_USE_OPENMP)
 #pragma omp parallel for schedule(dynamic, 1)
 #endif
+// @Natalie-Beckwith 2026: voxel is a 3D pixel
   for (int z = 0; z < voxel_num.z(); z++) {
     for (int y = 0; y < voxel_num.y(); y++) {
       for (int x = 0; x < voxel_num.x(); x++) {
-        Voxel* voxel = voxel_grid_->get_ptr(x, y, z);
+        Voxel* voxel = voxel_grid_->get_ptr(x, y, z); // @Natalie-Beckwith 2026: gets the individual voxel
 
         if (voxel->outside ||
+          // @Natalie-Beckwith 2026: update_num is the number of times the voxel has been updated
+          // If it is greater than the maximum number of updates (the 2D images from diff angles), we skip this voxel
             voxel->update_num > option_.update_option.voxel_max_update_num) {
           continue;
         }
 
+        // @Natalie-Beckwith 2026: There is a way for Eigen to work on CUDA, put there could be issues
+        // Info from: https://docs.w3cub.com/eigen3/topiccuda.html
         Eigen::Vector2f image_p_f;
+        // @Natalie-Beckwith 2026: Transform the voxel position from world coordinates to camera coordinates
+        // Matrix multiplication
         Eigen::Vector3f voxel_pos_c = w2c * voxel->pos;
 
         // skip if the voxel is in the back of the camera
@@ -457,19 +501,30 @@ bool VoxelCarver::Carve(const Camera& camera, const Eigen::Vector2i& roi_min,
           continue;
         }
 
+        // @Natalie-Beckwith 2026: Project the voxel position to the image plane
         camera.Project(voxel_pos_c, &image_p_f);
 
         float dist = InvalidSdf::kVal;
 
+        // @Natalie-Beckwith 2026: If the projected voxel position is outside of the region of interest (ROI)
+        // in the image, we handle it based on the update_outside option
         if (image_p_f.x() < roi_min.x() || image_p_f.y() < roi_min.y() ||
             roi_max.x() < image_p_f.x() || roi_max.y() < image_p_f.y()) {
           if (option_.update_option.update_outside ==
               UpdateOutsideImage::kNone) {
             continue;
+          // @Natalie-Beckwith 2026: If the update_outside option is set to kMax,
+          // we assign the maximum SDF value to the distance
           } else if (option_.update_option.update_outside ==
                      UpdateOutsideImage::kMax) {
             dist = max_sdf;
           }
+        // @Natalie-Beckwith 2026: If the update_outside option is not set to kNone or kMax, we skip this voxel
+          else {
+            continue;
+          }
+        // @Natalie-Beckwith 2026: If the projected voxel position is within the ROI,
+        // we interpolate the SDF value at that position
         } else {
           dist = interpolate_sdf(image_p_f, sdf, roi_min, roi_max);
         }
@@ -479,12 +534,16 @@ bool VoxelCarver::Carve(const Camera& camera, const Eigen::Vector2i& roi_min,
           continue;
         }
 
+        // @Natalie-Beckwith 2026: If the voxel has not been updated yet (update_num < 1),
+        // we set its SDF value to the interpolated distance and increment the update count
         if (voxel->update_num < 1) {
           voxel->sdf = dist;
           voxel->update_num++;
           continue;
         }
 
+        // @Natalie-Beckwith 2026: Otherwise, we call the update_voxel function to update
+        // the voxel's SDF value based on the specified update option (max or weighted average).
         update_voxel(voxel, option_.update_option, dist);
       }
     }
@@ -494,6 +553,249 @@ bool VoxelCarver::Carve(const Camera& camera, const Eigen::Vector2i& roi_min,
 
   return true;
 }
+
+//#define GPU
+#ifdef GPU
+#include "cuda_runtime.h"
+#include "cuComplex.h"
+#include "device_launch_parameters.h"
+
+// @Natalie-Beckwith 2026: Implemented CUDA Carve function
+
+__global__ void CarveGPU()
+{
+     // code from: https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/intro-to-cuda-cpp.html#thread-and-grid-index-intrinsics
+     // block dimensions + max num threads per block * current block ID
+     // map w/out ID overlap
+     // i represents the index of the flat 1D array (bin number)
+     int i = threadIdx.x + blockDim.x * blockIdx.x;
+}
+
+#endif
+
+
+void VoxelCarver::CarveCUDAInner(int total_num_voxel, int* outside, float* pos_x,
+                    float* pos_y, float* pos_z, float* _sdf, int* update_num,
+                    int voxel_max_update_num, const Camera& camera,
+                    float* __w2c, int update_outside, bool use_truncation, int voxel_update,
+                    int roi_max_x, int roi_max_y,
+                    int roi_min_x, int roi_min_y,
+                    int max_sdf)
+{
+  // TODO: make arrays to hold x, y, z, coords
+
+  for(int i = 0; i < total_num_voxel; i++)
+  // for (int z = 0; z < voxel_num.z(); z++) {
+  //   for (int y = 0; y < voxel_num.y(); y++) {
+  //     for (int x = 0; x < voxel_num.x(); x++)
+  {
+        // Voxel* voxel = voxel_grid_->get_ptr(); // @Natalie-Beckwith 2026: Gets the individual voxel
+
+//        if (voxel->outside ||
+        if (outside[i] ||
+          // @Natalie-Beckwith 2026: update_num is the number of times the voxel has been updated
+          // If it is greater than the maximum number of updates (the 2D images from diff angles), we skip this voxel
+//            voxel->update_num > option_.update_option.voxel_max_update_num) {
+            update_num[i] > voxel_max_update_num) {
+              continue;
+        }
+
+        // @Natalie-Beckwith 2026: There is a way for Eigen to work on CUDA, put there could be issues
+        // Info from: https://docs.w3cub.com/eigen3/topiccuda.html
+        // https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/cpp-language-extensions.html#built-in-types
+        // float2 image_p_f;
+        Eigen::Vector2f image_p_f;
+        // @Natalie-Beckwith 2026: Transform the voxel position from world coordinates to camera coordinates
+        // Matrix multiplication
+        
+        // float3 voxel_pos_c;
+//        Eigen::Vector3f voxel_pos_c = w2c * voxel->pos;
+        // do the long matrix multiply
+        Eigen::Vector3f pos (pos_x[i], pos_y[i], pos_z[i]);
+        Eigen::Vector3f voxel_pos_c = w2c * pos;
+
+        // skip if the voxel is in the back of the camera
+//        if (voxel_pos_c.z() < 0) {
+        if (pos_z[i] < 0) {
+          continue;
+        }
+
+        // @Natalie-Beckwith 2026: Project the voxel position to the image plane
+        camera.Project(voxel_pos_c, &image_p_f);
+
+        float dist = InvalidSdf::kVal;
+
+/*
+
+// The way to update voxels which are projected to outside of the current image
+enum class UpdateOutsideImage {
+  kNone = 0,  // Do nothing
+  kMax = 1    // Fill by max sdf of the current image. This is valid only when
+              // silhouette is not protruding over the current image edge
+};
+struct VoxelUpdateOption {
+  VoxelUpdate voxel_update{VoxelUpdate::kMax};
+  SdfInterpolation sdf_interp{SdfInterpolation::kBilinear};
+  UpdateOutsideImage update_outside{UpdateOutsideImage::kNone};
+  int voxel_max_update_num{
+      255};  // After updating voxel_max_update_num, no sdf update
+  float voxel_update_weight{1.0f};  // only valid if kWeightedAverage is set
+  bool use_truncation{false};
+  float truncation_band{0.1f};  // only positive value is valid
+};
+
+struct VoxelCarverOption {
+  Eigen::Vector3f bb_max;
+  Eigen::Vector3f bb_min;
+  float resolution{0.1f};  // default is 10cm if input is m-scale
+  bool sdf_minmax_normalize{true};
+  VoxelUpdateOption update_option;
+};
+
+enum class UpdateOutsideImage {
+  kNone = 0,  // Do nothing
+  kMax = 1    // Fill by max sdf of the current image. This is valid only when
+              // silhouette is not protruding over the current image edge
+};
+
+// Voxel update type
+enum class VoxelUpdate {
+  kMax = 0,             // take max. naive voxel carving
+  kWeightedAverage = 1  // weighted average like KinectFusion. truncation is
+                        // necessary to get good result
+};
+
+*/
+
+        // @Natalie-Beckwith 2026: If the projected voxel position is outside of the region of interest (ROI)
+        // in the image, we handle it based on the update_outside option
+ //       if (image_p_f.x() < roi_min.x() || image_p_f.y() < roi_min.y() ||
+ //           roi_max.x() < image_p_f.x() || roi_max.y() < image_p_f.y()) {
+          if (image_p_f_x < roi_min_x || image_p_f_y < roi_min_y ||
+              roi_max_x < image_p_f_x || roi_max_y < image_p_f_y) {
+ 
+                
+//            if (option_.update_option.update_outside ==
+//                UpdateOutsideImage::kNone) {              
+            if (update_outside == 0) { //  kNone = 0,  // Do nothing
+   //           UpdateOutsideImage::kNone) { 
+
+            continue;
+          // @Natalie-Beckwith 2026: If the update_outside option is set to kMax,
+          // we assign the maximum SDF value to the distance
+        //} else if (option_.update_option.update_outside ==
+          } else if (update_outside == 1){ //kMax = 1 
+//          UpdateOutsideImage::kMax) {
+            dist = max_sdf;
+          }
+        // @Natalie-Beckwith 2026: If the update_outside option is not set to kNone or kMax, we skip this voxel
+          else {
+            continue;
+          }
+        // @Natalie-Beckwith 2026: If the projected voxel position is within the ROI,
+        // we interpolate the SDF value at that position
+        } else {
+//          dist = interpolate_sdf(image_p_f, sdf, roi_min, roi_max);
+        }
+
+        // skip if dist is truncated
+//        if (option_.update_option.use_truncation && dist < -1.0f) {
+        if (use_truncation && dist < -1.0f) {
+            continue;
+        }
+
+        // @Natalie-Beckwith 2026: If the voxel has not been updated yet (update_num < 1),
+        // we set its SDF value to the interpolated distance and increment the update count
+//        if (voxel->update_num < 1) {
+        if (update_num[] < 1) {
+ //         voxel->sdf = dist;
+          sdf[i] = dist;
+//          voxel->update_num++;
+          update_num[]++;
+          continue;
+        }
+
+//        kMax = 0,             // take max. naive voxel carving
+//        kWeightedAverage = 1  // weighted average like KinectFusion. truncation is
+// @Natalie-Beckwith 2026: Otherwise, we call the update_voxel function to update
+// the voxel's SDF value based on the specified update option (max or weighted average).
+// update_voxel(voxel, option_.update_option, dist);
+
+      if (voxel_update == 1) { //kWeightedAverage = 1 
+        // const float& w = option.voxel_update_weight;
+        // const float inv_denom = 1.0f / (w * (voxel->update_num + 1));
+        // voxel->sdf = (w * voxel->update_num * voxel->sdf + w * sdf) * inv_denom;
+        // voxel->update_num++;
+
+      }
+      else //kMax = 0, 
+      {
+        // if (sdf > voxel->sdf) {
+        if(sdf > sdf[i])
+        {
+          //   voxel->sdf = sdf;
+          sdf[i] = sdf;
+          //   voxel->update_num++;
+          update_num[i]++;
+        }
+        
+    }
+  }
+}
+
+bool VoxelCarver::CarveCUDA(const Camera& camera, const Eigen::Vector2i& roi_min,
+                        const Eigen::Vector2i& roi_max, const Image1f& sdf) {
+  Timer<> timer;
+  std::function<float(const Eigen::Vector2f&, const vacancy::Image1f&,
+                      const Eigen::Vector2i&, const Eigen::Vector2i&)>
+      interpolate_sdf;
+  if (option_.update_option.sdf_interp == SdfInterpolation::kNn) {
+    interpolate_sdf = SdfInterpolationNn;
+  } else if (option_.update_option.sdf_interp == SdfInterpolation::kBilinear) {
+    interpolate_sdf = SdfInterpolationBiliner;
+  }
+
+  std::function<void(Voxel*, const VoxelUpdateOption&, float)> update_voxel;
+  if (option_.update_option.voxel_update == VoxelUpdate::kMax) {
+    update_voxel = UpdateVoxelMax;
+  } else if (option_.update_option.voxel_update ==
+             VoxelUpdate::kWeightedAverage) {
+    update_voxel = UpdateVoxelWeightedAverage;
+  }
+
+  timer.Start();
+  // @Natalie-Beckwith 2026: Looking for the maximum Signed Distance Function (SDF) value in the image
+  // SDF: A function that gives the distance from a point to the nearest surface, with the sign indicating
+  // whether the point is inside or outside the surface.
+  const float max_sdf = *std::max_element(sdf.data().begin(), sdf.data().end());
+  const Eigen::Vector3i& voxel_num = voxel_grid_->voxel_num();
+  const Eigen::Affine3f& w2c = camera.w2c().cast<float>();
+
+  // @Natalie-Beckwith 2026: Multiplying all dimension to get the total number of voxels in the 3D grid
+  int total_num_voxel = voxel_num.x() *voxel_num.y() * voxel_num.z();
+
+  int update_outside = (int) option_.update_option.update_outside;
+  bool use_truncation = (bool) option_.update_option.use_truncation;
+
+  CarveCUDAInner(total_num_voxel, _outside, _pos_x,
+                  _pos_y, _pos_z, _sdf, _update_num,
+                  option_.update_option.voxel_max_update_num, 
+                  camera,
+                     w2c,  
+                     update_outside,
+                     use_truncation,
+                     option_.update_option.voxel_update,
+                     roi_max.x(), roi_max.y(),
+                    roi_min.x(), roi_min.y(),
+                    max_sdf);
+
+  timer.End();
+  LOGI("VoxelCarver::Carve main loop %02f\n", timer.elapsed_msec());
+
+  return true;
+}
+
+
 
 bool VoxelCarver::Carve(const Camera& camera, const Image1b& silhouette) {
   Image1f sdf(camera.width(), camera.height());

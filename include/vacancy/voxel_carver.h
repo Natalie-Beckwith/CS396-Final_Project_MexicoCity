@@ -59,6 +59,7 @@ struct VoxelCarverOption {
   VoxelUpdateOption update_option;
 };
 
+// @Natalie-Beckwith 2026: Struct (user defined data type), representing a voxel in 3D space
 struct Voxel {
   Eigen::Vector3i index{-1, -1, -1};  // voxel index
   int id{-1};
@@ -95,6 +96,21 @@ class VoxelGrid {
 class VoxelCarver {
   VoxelCarverOption option_;
   std::unique_ptr<VoxelGrid> voxel_grid_;
+  
+  // @Natalie-Beckwith 2026: Copies from Voxel for CUDA
+  // float* _pos_x[];
+  // float* _pos_y[];
+  // float* _pos_z[];
+  // int* _update_num[];
+  // float* _sdf[];
+  // int* _outside[];
+
+  std::vector<float> _pos_x;
+  std::vector<float> _pos_y;
+  std::vector<float> _pos_z;
+  std::vector<int> _update_num;
+  std::vector<float> _sdf;
+  std::vector<int> _outside;
 
  public:
   VoxelCarver();
@@ -107,6 +123,11 @@ class VoxelCarver {
              Image1f* sdf);
   bool Carve(const Camera& camera, const Eigen::Vector2i& roi_min,
              const Eigen::Vector2i& roi_max, const Image1f& sdf);
+
+  // @Natalie-Beckwith 2026: Rewrite Carve function for CUDA :D
+  bool CarveCUDA(const Camera& camera, const Eigen::Vector2i& roi_min,
+                        const Eigen::Vector2i& roi_max, const Image1f& sdf);
+
   bool Carve(const Camera& camera, const Image1b& silhouette, Image1f* sdf);
   bool Carve(const Camera& camera, const Image1b& silhouette);
   bool Carve(const Camera& camera, const Image1f& sdf);
