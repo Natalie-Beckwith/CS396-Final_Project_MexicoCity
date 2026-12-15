@@ -441,7 +441,27 @@ bool VoxelCarver::Carve(const Camera& camera, const Image1b& silhouette,
   timer.End();
   LOGI("VoxelCarver::Carve make SDF %02f\n", timer.elapsed_msec());
 
-  return Carve(camera, roi_min, roi_max, *sdf);
+  // Natalie-Beckwith 2026: Copying values back into original voxel grid
+  bool carve = Carve(camera, roi_min, roi_max, *sdf);
+  // bool carve = CarveCUDA(camera, roi_min, roi_max, *sdf);
+  bool result = voxel_grid_->Init(option_.bb_max, option_.bb_min, option_.resolution);
+  const Eigen::Vector3i& voxel_num = voxel_grid_->voxel_num();
+
+    int i = 0; // index in the flat arrary
+    for (int z = 0; z < voxel_num.z(); z++) {
+      for (int y = 0; y < voxel_num.y(); y++) {
+        for (int x = 0; x < voxel_num.x(); x++) {
+          Voxel* voxel = voxel_grid_->get_ptr(x, y, z);
+
+          voxel->pos.x() = _pos_x[i];
+          voxel->pos.y() = _pos_y[i];
+          voxel->pos.z() = _pos_z[i];
+          voxel->update_num = _update_num[i];
+          voxel->sdf = _sdf[i];
+          voxel->outside = _outside[i];
+        }
+      }
+    }
 }
 
 bool VoxelCarver::Carve(const Camera& camera, const Eigen::Vector2i& roi_min,
@@ -575,12 +595,12 @@ __global__ void CarveGPU()
 
 
 void VoxelCarver::CarveCUDAInner(int total_num_voxel, int* outside, float* pos_x,
-                    float* pos_y, float* pos_z, float* _sdf, int* update_num,
+                    float* pos_y, float* pos_z, float* sdf, int* update_num,
                     int voxel_max_update_num, const Camera& camera,
                     float* __w2c, int update_outside, bool use_truncation, int voxel_update,
                     int roi_max_x, int roi_max_y,
                     int roi_min_x, int roi_min_y,
-                    int max_sdf)
+                    int max_sdf, const Eigen::Affine3f& w2c)
 {
   // TODO: make arrays to hold x, y, z, coords
 
@@ -671,8 +691,8 @@ enum class VoxelUpdate {
         // in the image, we handle it based on the update_outside option
  //       if (image_p_f.x() < roi_min.x() || image_p_f.y() < roi_min.y() ||
  //           roi_max.x() < image_p_f.x() || roi_max.y() < image_p_f.y()) {
-          if (image_p_f_x < roi_min_x || image_p_f_y < roi_min_y ||
-              roi_max_x < image_p_f_x || roi_max_y < image_p_f_y) {
+          if (image_p_f.x() < roi_min_x || image_p_f.y() < roi_min_y ||
+              roi_max_x < image_p_f.x() || roi_max_y < image_p_f.y()) {
  
                 
 //            if (option_.update_option.update_outside ==
@@ -707,11 +727,11 @@ enum class VoxelUpdate {
         // @Natalie-Beckwith 2026: If the voxel has not been updated yet (update_num < 1),
         // we set its SDF value to the interpolated distance and increment the update count
 //        if (voxel->update_num < 1) {
-        if (update_num[] < 1) {
+        if (update_num[i] < 1) {
  //         voxel->sdf = dist;
           sdf[i] = dist;
 //          voxel->update_num++;
-          update_num[]++;
+          update_num[i]++;
           continue;
         }
 
@@ -731,10 +751,10 @@ enum class VoxelUpdate {
       else //kMax = 0, 
       {
         // if (sdf > voxel->sdf) {
-        if(sdf > sdf[i])
+        if(dist > sdf[i])
         {
           //   voxel->sdf = sdf;
-          sdf[i] = sdf;
+          sdf[i] = dist;
           //   voxel->update_num++;
           update_num[i]++;
         }
@@ -776,18 +796,19 @@ bool VoxelCarver::CarveCUDA(const Camera& camera, const Eigen::Vector2i& roi_min
 
   int update_outside = (int) option_.update_option.update_outside;
   bool use_truncation = (bool) option_.update_option.use_truncation;
+  int voxel_update = (int) option_.update_option.voxel_update;
 
-  CarveCUDAInner(total_num_voxel, _outside, _pos_x,
-                  _pos_y, _pos_z, _sdf, _update_num,
+  CarveCUDAInner(total_num_voxel, _outside.data(), _pos_x.data(),
+                  _pos_y.data(), _pos_z.data(), _sdf.data(), _update_num.data(),
                   option_.update_option.voxel_max_update_num, 
                   camera,
-                     w2c,  
+                     NULL,  
                      update_outside,
                      use_truncation,
-                     option_.update_option.voxel_update,
+                     voxel_update,
                      roi_max.x(), roi_max.y(),
                     roi_min.x(), roi_min.y(),
-                    max_sdf);
+                    max_sdf, w2c);
 
   timer.End();
   LOGI("VoxelCarver::Carve main loop %02f\n", timer.elapsed_msec());
