@@ -131,7 +131,7 @@ class VoxelCarver {
                     float* __w2c, int update_outside, bool use_truncation, int voxel_update,
                     int roi_max_x, int roi_max_y,
                     int roi_min_x, int roi_min_y,
-                    int max_sdf, const Eigen::Affine3f& w2c);
+                    float max_sdf, const Eigen::Affine3f& w2c);
   bool CarveCUDA(const Camera& camera, const Eigen::Vector2i& roi_min,
                         const Eigen::Vector2i& roi_max, const Image1f& sdf);
 

@@ -6,11 +6,17 @@
 #include "vacancy/voxel_carver.h"
 
 #include <array>
+#include <iostream>
 
 #include "vacancy/extract_voxel.h"
 #include "vacancy/marching_cubes.h"
 #include "vacancy/timer.h"
 
+using std::cout;
+using std::endl;
+
+#define GPU1
+//#define GPU
 namespace {
 
 inline float SdfInterpolationNn(const Eigen::Vector2f& image_p,
@@ -390,12 +396,16 @@ bool VoxelCarver::Init() {
   }
   voxel_grid_ = std::make_unique<VoxelGrid>();
 
-
   bool result = voxel_grid_->Init(option_.bb_max, option_.bb_min, option_.resolution);
-  const Eigen::Vector3i& voxel_num = voxel_grid_->voxel_num();
 
-  int voxel_size = voxel_num.x() * voxel_num.y() * voxel_num.z();
+  if(result == false){
+    return result;
+  }
+
+#ifdef GPU1  
   // @Natalie-Beckwith 2026: Resize the copies
+  const Eigen::Vector3i& voxel_num = voxel_grid_->voxel_num();
+  int voxel_size = voxel_num.x() * voxel_num.y() * voxel_num.z();
   _pos_x.resize(voxel_size);
   _pos_y.resize(voxel_size);
   _pos_z.resize(voxel_size);
@@ -416,9 +426,11 @@ bool VoxelCarver::Init() {
         _update_num[i] = voxel->update_num;
         _sdf[i] = voxel->sdf;
         _outside[i] = voxel->outside;
+        i++;
       }
     }
   }
+#endif
  
   return result;
 }
@@ -442,12 +454,12 @@ bool VoxelCarver::Carve(const Camera& camera, const Image1b& silhouette,
   LOGI("VoxelCarver::Carve make SDF %02f\n", timer.elapsed_msec());
 
   // Natalie-Beckwith 2026: Copying values back into original voxel grid
-  bool carve = Carve(camera, roi_min, roi_max, *sdf);
-  // bool carve = CarveCUDA(camera, roi_min, roi_max, *sdf);
-  bool result = voxel_grid_->Init(option_.bb_max, option_.bb_min, option_.resolution);
-  const Eigen::Vector3i& voxel_num = voxel_grid_->voxel_num();
+#ifdef GPU1 
+   cout << "Natalie's CPU Carve" << endl;
+   bool result = CarveCUDA(camera, roi_min, roi_max, *sdf);
+   const Eigen::Vector3i& voxel_num = voxel_grid_->voxel_num();
 
-    int i = 0; // index in the flat arrary
+  int i = 0; // index in the flat arrary
     for (int z = 0; z < voxel_num.z(); z++) {
       for (int y = 0; y < voxel_num.y(); y++) {
         for (int x = 0; x < voxel_num.x(); x++) {
@@ -459,9 +471,15 @@ bool VoxelCarver::Carve(const Camera& camera, const Image1b& silhouette,
           voxel->update_num = _update_num[i];
           voxel->sdf = _sdf[i];
           voxel->outside = _outside[i];
+          i++;
         }
       }
     }
+#else
+  cout << "OG CPU Carve" << endl;
+  bool result = Carve(camera, roi_min, roi_max, *sdf);
+#endif
+    return result;
 }
 
 bool VoxelCarver::Carve(const Camera& camera, const Eigen::Vector2i& roi_min,
@@ -574,7 +592,7 @@ bool VoxelCarver::Carve(const Camera& camera, const Eigen::Vector2i& roi_min,
   return true;
 }
 
-//#define GPU
+
 #ifdef GPU
 #include "cuda_runtime.h"
 #include "cuComplex.h"
@@ -600,7 +618,7 @@ void VoxelCarver::CarveCUDAInner(int total_num_voxel, int* outside, float* pos_x
                     float* __w2c, int update_outside, bool use_truncation, int voxel_update,
                     int roi_max_x, int roi_max_y,
                     int roi_min_x, int roi_min_y,
-                    int max_sdf, const Eigen::Affine3f& w2c)
+                    float max_sdf, const Eigen::Affine3f& w2c)
 {
   // TODO: make arrays to hold x, y, z, coords
 
@@ -635,8 +653,7 @@ void VoxelCarver::CarveCUDAInner(int total_num_voxel, int* outside, float* pos_x
         Eigen::Vector3f voxel_pos_c = w2c * pos;
 
         // skip if the voxel is in the back of the camera
-//        if (voxel_pos_c.z() < 0) {
-        if (pos_z[i] < 0) {
+        if (voxel_pos_c.z() < 0) {
           continue;
         }
 
