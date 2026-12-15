@@ -648,7 +648,7 @@ inline float SdfInterpolationNnCUDA(float image_p_x, float image_p_y,
   // }
 
   // @Natalie-Beckwith 2026: update the voxel's SDF value if the new SDF value is greater than the current one
-inline void UpdateVoxelMaxCUDA(float v_sdf, float sdf, int& v_update_num) {
+inline void UpdateVoxelMaxCUDA(float& v_sdf, float sdf, int& v_update_num) {
   if (sdf > v_sdf)
   {
     v_sdf = sdf;
@@ -665,7 +665,7 @@ void VoxelCarver::CarveCUDAInner(int total_num_voxel, int* outside, float* v_pos
                     int roi_min_x, int roi_min_y,
                     float max_sdf, const Eigen::Affine3f& w2c,
                     int sdf_interp,
-                    int sdf_width, const float* img_sdf)
+                    int sdf_width, const float* img_sdf, const float* w2c_matrix)
 {
   // @Natalie-Beckwith 2026: TODO: make arrays to hold x, y, z, coords
 
@@ -697,9 +697,49 @@ void VoxelCarver::CarveCUDAInner(int total_num_voxel, int* outside, float* v_pos
 //        Eigen::Vector3f voxel_pos_c = w2c * voxel->pos;
         // do the long matrix multiply
         Eigen::Vector3f pos (v_pos_x[i], v_pos_y[i], v_pos_z[i]);
+        /*
+        4X4 matrix multiply == w2c
+        00 01 02 03           v_x
+        04 05 06 07     *     v_y
+        08 09 10 11           v_z
+        12 13 14 15            1
+
+        float [4] =
+
+        0: 0*v_x + 1*v_y + 2*v_z + 3*1
+        1: 4*v_x + 5*v_y + 6*v_z + 7*1
+        2: 8*v_x + 9*v_y + 10*v_z + 11*1
+        3: 12*v_x + 13*v_y + 14*v_z + 15*1
+        
+        */
+
+        float voxel_pos_c2[4]; 
+        voxel_pos_c2[0] = w2c_matrix[0] * v_pos_x[i] + w2c_matrix[1] * v_pos_y[i] + w2c_matrix[2] * v_pos_z[i] + w2c_matrix[3];
+        voxel_pos_c2[1] = w2c_matrix[4] * v_pos_x[i] + w2c_matrix[5] * v_pos_y[i] + w2c_matrix[6] * v_pos_z[i] + w2c_matrix[7];
+        voxel_pos_c2[2] = w2c_matrix[8] * v_pos_x[i] + w2c_matrix[9] * v_pos_y[i] + w2c_matrix[10] * v_pos_z[i] + w2c_matrix[11];
+        // @Natalie-Beckwith 2026: Don't need this last row?
+        // voxel_pos_c[3] = w2c_matrix[10] * v_pos_x[i] +  w2c_matrix[11] * v_pos_x[i] + w2c_matrix[12] * v_pos_x[i];
 
         //  @Natalie-Beckwith 2026: w2c is typedef Eigen: : Transform<float, 3, 2> Eigen:: Affine3f, so 3x2 matrix
         Eigen::Vector3f voxel_pos_c = w2c * pos;
+
+        if (voxel_pos_c2[0] - voxel_pos_c.x() >= .00001)
+        {
+          cout << "womp womp...X does not work at " << i << ". :(" << endl;
+          return;
+        }
+
+        if (voxel_pos_c2[1] - voxel_pos_c.y() >= .00001)
+        {
+          cout << "womp womp...Y does not work at " << i << ". :(" << endl;
+          return;
+        }
+
+        if (voxel_pos_c2[2] - voxel_pos_c.z() >= .00001)
+        {
+          cout << "womp womp...Z does not work at " << i << ". :(" << endl;
+          return;
+        }
 
         // skip if the voxel is in the back of the camera
         if (voxel_pos_c.z() < 0) {
@@ -864,6 +904,7 @@ bool VoxelCarver::CarveCUDA(const Camera& camera, const Eigen::Vector2i& roi_min
   const float max_sdf = *std::max_element(sdf.data().begin(), sdf.data().end());
   const Eigen::Vector3i& voxel_num = voxel_grid_->voxel_num();
   const Eigen::Affine3f& w2c = camera.w2c().cast<float>();
+  const float* w2c_matrix = w2c.data();
 
   // @Natalie-Beckwith 2026: Multiplying all dimension to get the total number of voxels in the 3D grid
   int total_num_voxel = voxel_num.x() *voxel_num.y() * voxel_num.z();
@@ -874,16 +915,16 @@ bool VoxelCarver::CarveCUDA(const Camera& camera, const Eigen::Vector2i& roi_min
   int sdf_interp = (int) option_.update_option.sdf_interp ;
 
   CarveCUDAInner(total_num_voxel, _v_outside.data(), _v_pos_x.data(),
-                  _v_pos_y.data(), _v_pos_z.data(), _v_sdf.data(), _v_update_num.data(),
-                  option_.update_option.voxel_max_update_num, 
-                  camera,
-                     NULL,  
-                     update_outside,
-                     use_truncation,
-                     voxel_update,
-                     roi_max.x(), roi_max.y(),
-                    roi_min.x(), roi_min.y(),
-                    max_sdf, w2c, sdf_interp, sdf.width(), sdf.data().data());
+                 _v_pos_y.data(), _v_pos_z.data(), _v_sdf.data(), _v_update_num.data(),
+                 option_.update_option.voxel_max_update_num, 
+                camera,
+                NULL,  
+                update_outside,
+                use_truncation,
+                voxel_update,
+                roi_max.x(), roi_max.y(),
+                roi_min.x(), roi_min.y(),
+                max_sdf, w2c, sdf_interp, sdf.width(), sdf.data().data(), w2c_matrix);
 
   timer.End();
   LOGI("CarveCUDAInner::Carve main loop %02f\n", timer.elapsed_msec());
