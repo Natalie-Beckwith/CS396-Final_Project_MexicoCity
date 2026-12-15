@@ -697,12 +697,13 @@ void VoxelCarver::CarveCUDAInner(int total_num_voxel, int* outside, float* v_pos
 //        Eigen::Vector3f voxel_pos_c = w2c * voxel->pos;
         // do the long matrix multiply
         Eigen::Vector3f pos (v_pos_x[i], v_pos_y[i], v_pos_z[i]);
-        /*
+        /* @Natalie-Beckwith 2026:
+        Eigen stores values in col major order by default, info found from: https://libeigen.gitlab.io/eigen/docs-3.0/TopicStorageOrders.html
         4X4 matrix multiply == w2c
-        00 01 02 03           v_x
-        04 05 06 07     *     v_y
-        08 09 10 11           v_z
-        12 13 14 15            1
+        00 04 08 12           v_x
+        01 05 09 13     *     v_y
+        02 06 10 14           v_z
+        03 07 11 15            1
 
         float [4] =
 
@@ -714,9 +715,9 @@ void VoxelCarver::CarveCUDAInner(int total_num_voxel, int* outside, float* v_pos
         */
 
         float voxel_pos_c2[4]; 
-        voxel_pos_c2[0] = w2c_matrix[0] * v_pos_x[i] + w2c_matrix[1] * v_pos_y[i] + w2c_matrix[2] * v_pos_z[i] + w2c_matrix[3];
-        voxel_pos_c2[1] = w2c_matrix[4] * v_pos_x[i] + w2c_matrix[5] * v_pos_y[i] + w2c_matrix[6] * v_pos_z[i] + w2c_matrix[7];
-        voxel_pos_c2[2] = w2c_matrix[8] * v_pos_x[i] + w2c_matrix[9] * v_pos_y[i] + w2c_matrix[10] * v_pos_z[i] + w2c_matrix[11];
+        voxel_pos_c2[0] = w2c_matrix[0] * v_pos_x[i] + w2c_matrix[4] * v_pos_y[i] + w2c_matrix[8] * v_pos_z[i] + w2c_matrix[12];
+        voxel_pos_c2[1] = w2c_matrix[1] * v_pos_x[i] + w2c_matrix[5] * v_pos_y[i] + w2c_matrix[9] * v_pos_z[i] + w2c_matrix[13];
+        voxel_pos_c2[2] = w2c_matrix[2] * v_pos_x[i] + w2c_matrix[6] * v_pos_y[i] + w2c_matrix[10] * v_pos_z[i] + w2c_matrix[14];
         // @Natalie-Beckwith 2026: Don't need this last row?
         // voxel_pos_c[3] = w2c_matrix[10] * v_pos_x[i] +  w2c_matrix[11] * v_pos_x[i] + w2c_matrix[12] * v_pos_x[i];
 
