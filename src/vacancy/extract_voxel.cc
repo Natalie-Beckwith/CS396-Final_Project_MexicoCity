@@ -12,6 +12,7 @@
 
 namespace {
 
+  // TO-DO: optimize possibly?
 void UpdateOnSurface(vacancy::VoxelGrid* voxel_grid) {
   // raycast like surface detection
   // search xyz axes to detect the voxel on sign change

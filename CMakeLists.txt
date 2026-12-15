@@ -27,6 +27,8 @@ else()
 
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF) #Set this to ON if you want to use GNU++
+# Modified by Natalie-Beckwith, 2026: changed the C++ standard from 11 to 14
+# to allow the CPU implementation to run on a Mac.
 set(CMAKE_CXX_STANDARD 14)
 
 set(CMAKE_CXX_FLAGS  "${CMAKE_CXX_FLAGS} -std=c++14 -Wall -O2")

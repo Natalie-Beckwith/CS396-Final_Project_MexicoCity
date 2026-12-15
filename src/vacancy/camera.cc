@@ -10,7 +10,10 @@ namespace vacancy {
 Camera::Camera()
     : width_(-1),
       height_(-1),
+      // @Natalie-Beckwith 2026: The camera to world transformation matrix is initialized to the identity matrix, meaning no transformation
+      // This video was very helpful to me: https://www.youtube.com/watch?v=Hz8kz5aeQ44
       c2w_(Eigen::Affine3d::Identity()),
+      // @Natalie-Beckwith 2026: The world to camera transformation matrix is initialized to the identity matrix, meaning no transformation
       w2c_(Eigen::Affine3d::Identity()) {}
 
 Camera::~Camera() {}
@@ -128,6 +131,7 @@ void PinholeCamera::Project(const Eigen::Vector3f& camera_p,
   (*image_p)[2] = camera_p[2];
 }
 
+// @Natalie-Beckwith 2026: Function for projectection of a 3D point in camera coordinates to 2D image coordinates
 void PinholeCamera::Project(const Eigen::Vector3f& camera_p,
                             Eigen::Vector2f* image_p) const {
   (*image_p)[0] =
