@@ -105,12 +105,12 @@ class VoxelCarver {
   // float* _sdf[];
   // int* _outside[];
 
-  std::vector<float> _pos_x;
-  std::vector<float> _pos_y;
-  std::vector<float> _pos_z;
-  std::vector<int> _update_num;
-  std::vector<float> _sdf;
-  std::vector<int> _outside;
+  std::vector<float> _v_pos_x;
+  std::vector<float> _v_pos_y;
+  std::vector<float> _v_pos_z;
+  std::vector<int> _v_update_num;
+  std::vector<float> _v_sdf;
+  std::vector<int> _v_outside;
 
  public:
   VoxelCarver();
@@ -131,7 +131,8 @@ class VoxelCarver {
                     float* __w2c, int update_outside, bool use_truncation, int voxel_update,
                     int roi_max_x, int roi_max_y,
                     int roi_min_x, int roi_min_y,
-                    float max_sdf, const Eigen::Affine3f& w2c);
+                    float max_sdf, const Eigen::Affine3f& w2c, int sdf_interp,
+                    int sdf_width, const float* img_sdf);
   bool CarveCUDA(const Camera& camera, const Eigen::Vector2i& roi_min,
                         const Eigen::Vector2i& roi_max, const Image1f& sdf);
 

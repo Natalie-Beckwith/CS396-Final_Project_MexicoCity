@@ -406,12 +406,12 @@ bool VoxelCarver::Init() {
   // @Natalie-Beckwith 2026: Resize the copies
   const Eigen::Vector3i& voxel_num = voxel_grid_->voxel_num();
   int voxel_size = voxel_num.x() * voxel_num.y() * voxel_num.z();
-  _pos_x.resize(voxel_size);
-  _pos_y.resize(voxel_size);
-  _pos_z.resize(voxel_size);
-  _update_num.resize(voxel_size);
-  _sdf.resize(voxel_size);
-  _outside.resize(voxel_size);
+  _v_pos_x.resize(voxel_size);
+  _v_pos_y.resize(voxel_size);
+  _v_pos_z.resize(voxel_size);
+  _v_update_num.resize(voxel_size);
+  _v_sdf.resize(voxel_size);
+  _v_outside.resize(voxel_size);
 
   // @Natalie-Beckwith 2026: Make the copies
   int i = 0; // index in the flat arrary
@@ -420,12 +420,12 @@ bool VoxelCarver::Init() {
       for (int x = 0; x < voxel_num.x(); x++) {
         Voxel* voxel = voxel_grid_->get_ptr(x, y, z);
 
-        _pos_x[i] = voxel->pos.x();
-        _pos_y[i] = voxel->pos.y();
-        _pos_z[i] = voxel->pos.z();
-        _update_num[i] = voxel->update_num;
-        _sdf[i] = voxel->sdf;
-        _outside[i] = voxel->outside;
+        _v_pos_x[i] = voxel->pos.x();
+        _v_pos_y[i] = voxel->pos.y();
+        _v_pos_z[i] = voxel->pos.z();
+        _v_update_num[i] = voxel->update_num;
+        _v_sdf[i] = voxel->sdf;
+        _v_outside[i] = voxel->outside;
         i++;
       }
     }
@@ -465,12 +465,12 @@ bool VoxelCarver::Carve(const Camera& camera, const Image1b& silhouette,
         for (int x = 0; x < voxel_num.x(); x++) {
           Voxel* voxel = voxel_grid_->get_ptr(x, y, z);
 
-          voxel->pos.x() = _pos_x[i];
-          voxel->pos.y() = _pos_y[i];
-          voxel->pos.z() = _pos_z[i];
-          voxel->update_num = _update_num[i];
-          voxel->sdf = _sdf[i];
-          voxel->outside = _outside[i];
+          voxel->pos.x() = _v_pos_x[i];
+          voxel->pos.y() = _v_pos_y[i];
+          voxel->pos.z() = _v_pos_z[i];
+          voxel->update_num = _v_update_num[i];
+          voxel->sdf = _v_sdf[i];
+          voxel->outside = _v_outside[i];
           i++;
         }
       }
@@ -612,15 +612,62 @@ __global__ void CarveGPU()
 #endif
 
 
-void VoxelCarver::CarveCUDAInner(int total_num_voxel, int* outside, float* pos_x,
-                    float* pos_y, float* pos_z, float* sdf, int* update_num,
+inline float SdfInterpolationNnCUDA(float image_p_x, float image_p_y,
+  const float* sdf, int sdf_width,
+  int roi_min_x, int roi_min_y,
+  int roi_max_x, int roi_max_y)
+  {
+    Eigen::Vector2i image_p_i(static_cast<int>(std::round(image_p_x)),
+    static_cast<int>(std::round(image_p_y)));
+    
+    // really need these?
+    if (image_p_i.x() < roi_min_x) {
+      image_p_i.x() = roi_min_x;
+    }
+    if (image_p_i.y() < roi_min_y) {
+      image_p_i.y() = roi_min_y;
+    }
+    if (roi_max_x < image_p_i.x()) {
+      image_p_i.x() = roi_max_x;
+    }
+    if (roi_max_y < image_p_i.y()) {
+      image_p_i.y() = roi_max_y;
+    }
+    
+    int offset = image_p_i.x() + image_p_i.y() * sdf_width;
+
+    return sdf[offset];
+  }
+
+  // @Natalie-Beckwith 2026: TODO implement this
+  // inline float SdfInterpolationBilinearFlat(float image_p_x, float image_p_y,
+  //   const float* sdf_image, int sdf_width,
+  //   int roi_min_x, int roi_min_y,
+  //   int roi_max_x, int roi_max_y) {
+
+  // }
+
+  // @Natalie-Beckwith 2026: update the voxel's SDF value if the new SDF value is greater than the current one
+inline void UpdateVoxelMaxCUDA(float v_sdf, float sdf, int& v_update_num) {
+  if (sdf > v_sdf)
+  {
+    v_sdf = sdf;
+    v_update_num++;
+  }
+}
+
+
+void VoxelCarver::CarveCUDAInner(int total_num_voxel, int* outside, float* v_pos_x,
+                    float* v_pos_y, float* v_pos_z, float* v_sdf, int* update_num,
                     int voxel_max_update_num, const Camera& camera,
                     float* __w2c, int update_outside, bool use_truncation, int voxel_update,
                     int roi_max_x, int roi_max_y,
                     int roi_min_x, int roi_min_y,
-                    float max_sdf, const Eigen::Affine3f& w2c)
+                    float max_sdf, const Eigen::Affine3f& w2c,
+                    int sdf_interp,
+                    int sdf_width, const float* img_sdf)
 {
-  // TODO: make arrays to hold x, y, z, coords
+  // @Natalie-Beckwith 2026: TODO: make arrays to hold x, y, z, coords
 
   for(int i = 0; i < total_num_voxel; i++)
   // for (int z = 0; z < voxel_num.z(); z++) {
@@ -649,7 +696,9 @@ void VoxelCarver::CarveCUDAInner(int total_num_voxel, int* outside, float* pos_x
         // float3 voxel_pos_c;
 //        Eigen::Vector3f voxel_pos_c = w2c * voxel->pos;
         // do the long matrix multiply
-        Eigen::Vector3f pos (pos_x[i], pos_y[i], pos_z[i]);
+        Eigen::Vector3f pos (v_pos_x[i], v_pos_y[i], v_pos_z[i]);
+
+        //  @Natalie-Beckwith 2026: w2c is typedef Eigen: : Transform<float, 3, 2> Eigen:: Affine3f, so 3x2 matrix
         Eigen::Vector3f voxel_pos_c = w2c * pos;
 
         // skip if the voxel is in the back of the camera
@@ -714,12 +763,10 @@ enum class VoxelUpdate {
                 
 //            if (option_.update_option.update_outside ==
 //                UpdateOutsideImage::kNone) {              
-            if (update_outside == 0) { //  kNone = 0,  // Do nothing
-   //           UpdateOutsideImage::kNone) { 
-
-            continue;
           // @Natalie-Beckwith 2026: If the update_outside option is set to kMax,
           // we assign the maximum SDF value to the distance
+          if (update_outside == 0) { //  kNone = 0,  // Do nothing
+              continue;
         //} else if (option_.update_option.update_outside ==
           } else if (update_outside == 1){ //kMax = 1 
 //          UpdateOutsideImage::kMax) {
@@ -733,6 +780,21 @@ enum class VoxelUpdate {
         // we interpolate the SDF value at that position
         } else {
 //          dist = interpolate_sdf(image_p_f, sdf, roi_min, roi_max);
+// TODO Bilinear 
+          if (sdf_interp == 0) { // SdfInterpolation::kNn
+              dist = SdfInterpolationNnCUDA(image_p_f.x(), image_p_f.y(), img_sdf, sdf_width,
+                roi_min_x, roi_min_y,
+                roi_max_x, roi_max_y); 
+          }
+          else  // SdfInterpolation::kBilinear
+          {
+//            dist = SdfInterpolationBilinearFlat(image_p_f.x(), image_p_f.y(), sdf_width,
+ //             roi_min_x, roi_min_y,
+ //             roi_max_x, roi_max_y);
+            dist = SdfInterpolationNnCUDA(image_p_f.x(), image_p_f.y(), img_sdf, sdf_width,
+              roi_min_x, roi_min_y,
+              roi_max_x, roi_max_y);  
+          }
         }
 
         // skip if dist is truncated
@@ -746,14 +808,13 @@ enum class VoxelUpdate {
 //        if (voxel->update_num < 1) {
         if (update_num[i] < 1) {
  //         voxel->sdf = dist;
-          sdf[i] = dist;
+          v_sdf[i] = dist;
 //          voxel->update_num++;
           update_num[i]++;
           continue;
         }
 
-//        kMax = 0,             // take max. naive voxel carving
-//        kWeightedAverage = 1  // weighted average like KinectFusion. truncation is
+
 // @Natalie-Beckwith 2026: Otherwise, we call the update_voxel function to update
 // the voxel's SDF value based on the specified update option (max or weighted average).
 // update_voxel(voxel, option_.update_option, dist);
@@ -764,24 +825,20 @@ enum class VoxelUpdate {
         // voxel->sdf = (w * voxel->update_num * voxel->sdf + w * sdf) * inv_denom;
         // voxel->update_num++;
 
+        // TODO: implement weighted average
+        // UpdateVoxelWeightedAverage
+        UpdateVoxelMaxCUDA(v_sdf[i], dist, update_num[i]);
+
       }
       else //kMax = 0, 
       {
-        // if (sdf > voxel->sdf) {
-        if(dist > sdf[i])
-        {
-          //   voxel->sdf = sdf;
-          sdf[i] = dist;
-          //   voxel->update_num++;
-          update_num[i]++;
-        }
-        
+        UpdateVoxelMaxCUDA(v_sdf[i], dist, update_num[i]);
     }
   }
 }
 
 bool VoxelCarver::CarveCUDA(const Camera& camera, const Eigen::Vector2i& roi_min,
-                        const Eigen::Vector2i& roi_max, const Image1f& sdf) {
+                            const Eigen::Vector2i& roi_max, const Image1f& sdf) {
   Timer<> timer;
   std::function<float(const Eigen::Vector2f&, const vacancy::Image1f&,
                       const Eigen::Vector2i&, const Eigen::Vector2i&)>
@@ -814,9 +871,10 @@ bool VoxelCarver::CarveCUDA(const Camera& camera, const Eigen::Vector2i& roi_min
   int update_outside = (int) option_.update_option.update_outside;
   bool use_truncation = (bool) option_.update_option.use_truncation;
   int voxel_update = (int) option_.update_option.voxel_update;
+  int sdf_interp = (int) option_.update_option.sdf_interp ;
 
-  CarveCUDAInner(total_num_voxel, _outside.data(), _pos_x.data(),
-                  _pos_y.data(), _pos_z.data(), _sdf.data(), _update_num.data(),
+  CarveCUDAInner(total_num_voxel, _v_outside.data(), _v_pos_x.data(),
+                  _v_pos_y.data(), _v_pos_z.data(), _v_sdf.data(), _v_update_num.data(),
                   option_.update_option.voxel_max_update_num, 
                   camera,
                      NULL,  
@@ -825,10 +883,10 @@ bool VoxelCarver::CarveCUDA(const Camera& camera, const Eigen::Vector2i& roi_min
                      voxel_update,
                      roi_max.x(), roi_max.y(),
                     roi_min.x(), roi_min.y(),
-                    max_sdf, w2c);
+                    max_sdf, w2c, sdf_interp, sdf.width(), sdf.data().data());
 
   timer.End();
-  LOGI("VoxelCarver::Carve main loop %02f\n", timer.elapsed_msec());
+  LOGI("CarveCUDAInner::Carve main loop %02f\n", timer.elapsed_msec());
 
   return true;
 }
