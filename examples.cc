@@ -114,6 +114,11 @@ int main(int argc, char* argv[]) {
                                                Eigen::Affine3d::Identity(),
                                                principal_point, focal_length);
 
+  // @Natalie-Beckwith 2026: public duplicates reassigned to Camera class
+  // Don't have access to members in PinholeCamera class for CUDA
+  camera->cam_principal_point = principal_point;
+  camera->cam_focal_length = focal_length;
+
   for (size_t i = 0; i < 6; i++) {
     camera->set_c2w(poses[i]);
 

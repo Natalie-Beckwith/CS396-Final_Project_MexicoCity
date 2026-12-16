@@ -5,8 +5,8 @@
         "type": "lldb",
         "request": "launch",
         "name": "Debug vacancy_examples",
-        "program": "${workspaceFolder}/bin/vacancy_examples",
-        "cwd": "${workspaceFolder}/bin"
+        "program": "${workspaceFolder}/vacancy/bin/vacancy_examples",
+        "cwd": "${workspaceFolder}/vacancy/bin"
       }
     ]
   }
