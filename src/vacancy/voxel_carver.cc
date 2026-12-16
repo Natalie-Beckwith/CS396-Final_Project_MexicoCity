@@ -16,7 +16,13 @@ using std::cout;
 using std::endl;
 
 #define GPU1
-//#define GPU
+// #define GPU
+#ifdef GPU
+#include "cuda_runtime.h"
+#include "cuComplex.h"
+#include "device_launch_parameters.h"
+#endif
+
 namespace {
 
 inline float SdfInterpolationNn(const Eigen::Vector2f& image_p,
@@ -592,27 +598,10 @@ bool VoxelCarver::Carve(const Camera& camera, const Eigen::Vector2i& roi_min,
   return true;
 }
 
-
-#ifdef GPU
-#include "cuda_runtime.h"
-#include "cuComplex.h"
-#include "device_launch_parameters.h"
-
-// @Natalie-Beckwith 2026: Implemented CUDA Carve function
-
-__global__ void CarveGPU()
-{
-     // code from: https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/intro-to-cuda-cpp.html#thread-and-grid-index-intrinsics
-     // block dimensions + max num threads per block * current block ID
-     // map w/out ID overlap
-     // i represents the index of the flat 1D array (bin number)
-     int i = threadIdx.x + blockDim.x * blockIdx.x;
-}
-
+#ifdef GPU 
+__device__
 #endif
-
-
-inline float SdfInterpolationNnCUDA(float image_p_x, float image_p_y, 
+float SdfInterpolationNnCUDA(float image_p_x, float image_p_y, 
   // @Natalie-Beckwith 2026: sdf is a 1D array of floats, representing the SDF values in the image
   const float* sdf, int sdf_width,
   int roi_min_x, int roi_min_y,
@@ -652,7 +641,10 @@ inline float SdfInterpolationNnCUDA(float image_p_x, float image_p_y,
   // }
 
   // @Natalie-Beckwith 2026: update the voxel's SDF value if the new SDF value is greater than the current one
-inline void UpdateVoxelMaxCUDA(float& v_sdf, float sdf, int& v_update_num) {
+#ifdef GPU 
+__device__
+#endif
+void UpdateVoxelMaxCUDA(float& v_sdf, float sdf, int& v_update_num) {
   if (sdf > v_sdf)
   {
     v_sdf = sdf;
@@ -661,6 +653,9 @@ inline void UpdateVoxelMaxCUDA(float& v_sdf, float sdf, int& v_update_num) {
 }
 
 // @Natalie-Beckwith 2026: Function for projectection of a 3D point in camera coordinates to 2D image coordinates
+#ifdef GPU 
+__device__
+#endif
 void CameraProjectCUDA(const float* camera_p,
                        float* image_p, 
                        const float* focal_length, 
@@ -668,6 +663,184 @@ void CameraProjectCUDA(const float* camera_p,
   image_p[0] = focal_length[0] / camera_p[2] * camera_p[0] + principal_point[0];
   image_p[1] = focal_length[1] / camera_p[2] * camera_p[1] + principal_point[1];
 }
+
+#ifdef GPU
+
+// @Natalie-Beckwith 2026: Implemented CUDA Carve function
+
+__global__ void CarveGPU(int total_num_voxel, int* outside, float* v_pos_x,
+                        float* v_pos_y, float* v_pos_z, float* v_sdf, int* v_update_num,
+                        int voxel_max_update_num, const float* focal_length, const float* principal_point, 
+                        int update_outside, bool use_truncation, int voxel_update,
+                        int roi_max_x, int roi_max_y, int roi_min_x, int roi_min_y,
+                        float max_sdf, int sdf_interp, int sdf_width, int sdf_height,
+                        const float* img_sdf, const float* w2c_matrix)
+{
+  // @Natalie-Beckwith 2026:
+  // code from: https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/intro-to-cuda-cpp.html#thread-and-grid-index-intrinsics
+  // block dimensions + max num threads per block * current block ID
+  // map w/out ID overlap
+  // i represents the index of the flat 1D array (bin number)
+  int i = threadIdx.x + blockDim.x * blockIdx.x;
+
+
+     // @Natalie-Beckwith 2026: TODO: make arrays to hold x, y, z, coords
+
+  for(int i = 0; i < total_num_voxel; i++)
+  // for (int z = 0; z < voxel_num.z(); z++) {
+  //   for (int y = 0; y < voxel_num.y(); y++) {
+  //     for (int x = 0; x < voxel_num.x(); x++)
+  {
+        // Voxel* voxel = voxel_grid_->get_ptr(); // @Natalie-Beckwith 2026: Gets the individual voxel
+
+//        if (voxel->outside ||
+        if (outside[i] ||
+          // @Natalie-Beckwith 2026: update_num is the number of times the voxel has been updated
+          // If it is greater than the maximum number of updates (the 2D images from diff angles), we skip this voxel
+//            voxel->update_num > option_.update_option.voxel_max_update_num) {
+            v_update_num[i] > voxel_max_update_num) {
+              continue;
+        }
+
+        // @Natalie-Beckwith 2026: There is a way for Eigen to work on CUDA, put there could be issues
+        // Info from: https://docs.w3cub.com/eigen3/topiccuda.html
+        // https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/cpp-language-extensions.html#built-in-types
+        // float2 image_p_f;
+        // @Natalie-Beckwith 2026: Transform the voxel position from world coordinates to camera coordinates
+        // Matrix multiplication
+        
+        // float3 voxel_pos_c;
+//        Eigen::Vector3f voxel_pos_c = w2c * voxel->pos;
+        // do the long matrix multiply
+        // Eigen::Vector3f pos (v_pos_x[i], v_pos_y[i], v_pos_z[i]);
+        /* @Natalie-Beckwith 2026:
+        Eigen stores values in col major order by default, info found from: https://libeigen.gitlab.io/eigen/docs-3.0/TopicStorageOrders.html
+        4X4 matrix multiply == w2c
+        00 04 08 12           v_x
+        01 05 09 13     *     v_y
+        02 06 10 14           v_z
+        03 07 11 15            1
+
+        float [4] =
+
+        0: 0*v_x + 1*v_y + 2*v_z + 3*1
+        1: 4*v_x + 5*v_y + 6*v_z + 7*1
+        2: 8*v_x + 9*v_y + 10*v_z + 11*1
+        3: 12*v_x + 13*v_y + 14*v_z + 15*1
+        
+        */
+
+        // @Natalie-Beckwith 2026: 
+        float voxel_pos_c2[4]; 
+        
+        voxel_pos_c2[0] = w2c_matrix[0] * v_pos_x[i] + w2c_matrix[4] * v_pos_y[i] + w2c_matrix[8] * v_pos_z[i] + w2c_matrix[12];
+        voxel_pos_c2[1] = w2c_matrix[1] * v_pos_x[i] + w2c_matrix[5] * v_pos_y[i] + w2c_matrix[9] * v_pos_z[i] + w2c_matrix[13];
+        voxel_pos_c2[2] = w2c_matrix[2] * v_pos_x[i] + w2c_matrix[6] * v_pos_y[i] + w2c_matrix[10] * v_pos_z[i] + w2c_matrix[14];
+        // @Natalie-Beckwith 2026: Don't need this last row?
+        // voxel_pos_c[3] = w2c_matrix[10] * v_pos_x[i] +  w2c_matrix[11] * v_pos_x[i] + w2c_matrix[12] * v_pos_x[i];
+
+        //  @Natalie-Beckwith 2026: w2c is typedef Eigen: : Transform<float, 3, 2> Eigen:: Affine3f, so 3x2 matrix
+        // @Natalie-Beckwith 2026: multiplying W2C by voxel position to get its camera coordinates
+        // Eigen::Vector3f voxel_pos_c =  w2c * pos;
+
+        // skip if the voxel is in the back of the camera
+        if (voxel_pos_c2[2] < 0) {
+          continue;
+        }
+        
+        //Eigen::Vector2f image_p_f;
+        // @Natalie-Beckwith 2026: Project voxel position to the image plane
+        float image_p_f2 [2];
+
+        // @Natalie-Beckwith 2026: Project the voxel position to the image plane
+        // camera.Project(voxel_pos_c, &image_p_f);
+        CameraProjectCUDA(voxel_pos_c2, image_p_f2, focal_length, principal_point);
+
+        float dist = InvalidSdf::kVal;
+
+        // @Natalie-Beckwith 2026: If the projected voxel position is outside of the region of interest (ROI)
+        // in the image, we handle it based on the update_outside option
+ //       if (image_p_f.x() < roi_min.x() || image_p_f.y() < roi_min.y() ||
+ //           roi_max.x() < image_p_f.x() || roi_max.y() < image_p_f.y()) {
+          if (image_p_f2[0] < roi_min_x || image_p_f2[1] < roi_min_y ||
+              roi_max_x < image_p_f2[0] || roi_max_y < image_p_f2[1]) {
+ 
+//            if (option_.update_option.update_outside ==
+//                UpdateOutsideImage::kNone) {              
+          // @Natalie-Beckwith 2026: If the update_outside option is set to kMax,
+          // we assign the maximum SDF value to the distance
+          if (update_outside == 0) { //  kNone = 0,  // Do nothing
+              continue;
+        //} else if (option_.update_option.update_outside ==
+          } else if (update_outside == 1){ //kMax = 1 
+//          UpdateOutsideImage::kMax) {
+            dist = max_sdf;
+          }
+        // @Natalie-Beckwith 2026: If the update_outside option is not set to kNone or kMax, we skip this voxel
+          else {
+            continue;
+          }
+        // @Natalie-Beckwith 2026: If the projected voxel position is within the ROI,
+        // we interpolate the SDF value at that position
+        } else {
+//          dist = interpolate_sdf(image_p_f, sdf, roi_min, roi_max);
+// TODO Bilinear 
+          if (sdf_interp == 0) { // SdfInterpolation::kNn
+              dist = SdfInterpolationNnCUDA(image_p_f2[0], image_p_f2[1], img_sdf, sdf_width,
+                roi_min_x, roi_min_y,
+                roi_max_x, roi_max_y); 
+          }
+          else  // SdfInterpolation::kBilinear
+          {
+//            dist = SdfInterpolationBilinearFlat(image_p_f.x(), image_p_f.y(), sdf_width,
+ //             roi_min_x, roi_min_y,
+ //             roi_max_x, roi_max_y);
+            dist = SdfInterpolationNnCUDA(image_p_f2[0], image_p_f2[1], img_sdf, sdf_width,
+              roi_min_x, roi_min_y,
+              roi_max_x, roi_max_y);  
+          }
+        }
+
+        // skip if dist is truncated
+//        if (option_.update_option.use_truncation && dist < -1.0f) {
+        if (use_truncation && dist < -1.0f) {
+            continue;
+        }
+
+        // @Natalie-Beckwith 2026: If the voxel has not been updated yet (update_num < 1),
+        // we set its SDF value to the interpolated distance and increment the update count
+//        if (voxel->update_num < 1) {
+        if (v_update_num[i] < 1) {
+ //         voxel->sdf = dist;
+          v_sdf[i] = dist;
+//          voxel->update_num++;
+          v_update_num[i]++;
+          continue;
+        }
+
+// @Natalie-Beckwith 2026: Otherwise, we call the update_voxel function to update
+// the voxel's SDF value based on the specified update option (max or weighted average).
+// update_voxel(voxel, option_.update_option, dist);
+
+      if (voxel_update == 1) { //kWeightedAverage = 1 
+        // const float& w = option.voxel_update_weight;
+        // const float inv_denom = 1.0f / (w * (voxel->update_num + 1));
+        // voxel->sdf = (w * voxel->update_num * voxel->sdf + w * sdf) * inv_denom;
+        // voxel->update_num++;
+
+        // TODO: implement weighted average
+        // UpdateVoxelWeightedAverage
+        UpdateVoxelMaxCUDA(v_sdf[i], dist, v_update_num[i]);
+
+      }
+      else //kMax = 0, 
+      {
+        UpdateVoxelMaxCUDA(v_sdf[i], dist, v_update_num[i]);
+    }
+  }
+}
+
+#endif
 
 // @Natalie-Beckwith 2026: total_num_voxel, v_pos_x, v_pos_y, and v_pos_z, v_sdf, v_update_num
 // @Natalie-Beckwith 2026: focal_length, principal_point, update_outside, use_truncation, voxel_update
@@ -873,7 +1046,71 @@ bool VoxelCarver::CarveCUDA(const Camera& camera, const Eigen::Vector2i& roi_min
   int voxel_update = (int) option_.update_option.voxel_update;
   int sdf_interp = (int) option_.update_option.sdf_interp ;
 
-  CarveCUDAInner(total_num_voxel, _v_outside.data(), _v_pos_x.data(),
+  #ifdef GPU
+  // Choose which GPU to run on, change this on a multi-GPU system.
+    cudaError_t cudaStatus;
+    cudaStatus = cudaSetDevice(0);
+    if (cudaStatus != cudaSuccess)
+    {
+        fprintf(stderr, "cudaSetDevice failed!  Do you have a CUDA-capable GPU installed?\n");
+        exit(1);
+    }
+
+    // code taken from: https://developer.nvidia.com/blog/how-implement-performance-metrics-cuda-cc/#timing_using_cuda_events
+    cudaEvent_t start, stop;
+    cudaEventCreate(&start);
+    cudaEventCreate(&stop);
+
+    cudaEventRecord(taskStart);
+
+    int numThreads = (total_num_voxel);
+    int maxThreads = 1024; // max threads of system
+
+    if (numThreads > maxThreads)
+    {
+      // 1024 = max number of threads per block
+      numThreads = maxThreads;
+    }
+    // TODO: double check, may need to round up to next multiple of 1024
+    // 10 items in each group, currently have 11 items, I would need 2 groups
+    // add (amount that fits - 1), so 10-1=9, so I have to add 9 to 11 = 20
+    // wheni divide 20/10 = 2, which is the number of groups I need
+    int numBocks = (total_num_voxel + (numThreads - 1)) / numThreads;
+    printf("num blocks %d:\nnum threads: %d\nnum elements: %d\n", numBocks, numThreads, total_num_voxel);
+
+    int* d_v_outside;
+    float* d_v_pos_x;
+    float* d_v_pos_y;
+    float* d_v_pos_z;
+    float* d_v_sdf;
+    int* d_v_update_num;
+    float* d_cam_focal_length;
+    float* d_cam_principal_point;
+    float* d_img_sdf;
+
+    // @Natalie-Beckwith 2026: Allocate GPU memory for three vectors (two input, one output)    .
+    cudaMalloc((void **)&d_v_outside, total_num_voxel * sizeof(int));
+    cudaMalloc((void **)&d_v_pos_x, total_num_voxel * sizeof(float));
+    cudaMalloc((void **)&d_v_pos_y, total_num_voxel * sizeof(float));
+    cudaMalloc((void **)&d_v_pos_z, total_num_voxel * sizeof(float));
+    cudaMalloc((void **)&d_v_sdf, total_num_voxel * sizeof(float));
+    cudaMalloc((void **)&d_cam_focal_length, 2 * sizeof(float));
+    cudaMalloc((void **)&d_cam_principal_point, 2 * sizeof(float));
+    // @Natalie-Beckwith 2026: Do later bc we don't know the size
+    //cudaMalloc((void **)&d_img_sdf, );
+
+    cudaMemcpy(d_v_outside, _v_outside, total_num_voxel * sizeof(int), cudaMemcpyHostToDevice);
+    cudaMemcpy(d_v_pos_x, _v_pos_x, total_num_voxel * sizeof(float), cudaMemcpyHostToDevice);
+    cudaMemcpy(d_v_pos_y, _v_pos_y, total_num_voxel * sizeof(float), cudaMemcpyHostToDevice);
+    cudaMemcpy(d_v_pos_z, _v_pos_z, total_num_voxel * sizeof(float), cudaMemcpyHostToDevice);
+    cudaMemcpy(d_v_sdf, _v_sdf, total_num_voxel * sizeof(float), cudaMemcpyHostToDevice);
+    cudaMemcpy(d_v_update_num, _v_update_num, total_num_voxel * sizeof(float), cudaMemcpyHostToDevice);
+    cudaMemcpy(d_cam_focal_length, camera.cam_focal_length, 2 * sizeof(float), cudaMemcpyHostToDevice);
+    cudaMemcpy(d_cam_principal_point, camera.cam_principal_point, 2 * sizeof(float), cudaMemcpyHostToDevice);
+    cudaMemcpy(d_img_sdf, sdf.data(), (sdf.width() * sdf.height()) * sizeof(float), cudaMemcpyHostToDevice);
+
+    // .data() --> mem copy from pixels to device pixels
+    carveGPU<<< numBocks, numThreads>>>(total_num_voxel, _v_outside.data(), _v_pos_x.data(),
                  _v_pos_y.data(), _v_pos_z.data(), _v_sdf.data(), _v_update_num.data(),
                  option_.update_option.voxel_max_update_num, 
                 camera.cam_focal_length.data(), camera.cam_principal_point.data(),
@@ -886,13 +1123,46 @@ bool VoxelCarver::CarveCUDA(const Camera& camera, const Eigen::Vector2i& roi_min
                 sdf.width(), sdf.height(), sdf.data().data(),
                 w2c_matrix);
 
+    cudaMemcpy(_v_outside, d_v_outside, total_num_voxel * sizeof(int), cudaMemcpyHostToDevice);
+    cudaMemcpy(_v_pos_x, d_v_pos_x, total_num_voxel * sizeof(float), cudaMemcpyHostToDevice);
+    cudaMemcpy(_v_pos_y, d_v_pos_y, total_num_voxel * sizeof(float), cudaMemcpyHostToDevice);
+    cudaMemcpy(_v_pos_z, d_v_pos_z, total_num_voxel * sizeof(float), cudaMemcpyHostToDevice);
+    cudaMemcpy(_v_sdf, d_v_sdf, total_num_voxel * sizeof(float), cudaMemcpyHostToDevice);
+    cudaMemcpy(_v_update_num, d_v_update_num, total_num_voxel * sizeof(float), cudaMemcpyHostToDevice);
+    cudaMemcpy(_cam_focal_length, d_cam_focal_length, 2 * sizeof(float), cudaMemcpyHostToDevice);
+    cudaMemcpy(_cam_principal_point, d_cam_principal_point, 2 * sizeof(float), cudaMemcpyHostToDevice);
+    cudaMemcpy(_img_sdf, d_img_sdf, (sdf.width() * sdf.height()) * sizeof(float), cudaMemcpyHostToDevice);
+    
+    cudaEventRecord(taskStop);
+
+      float milliseconds = 0;
+     float milliseconds2 = 0;
+     cudaEventElapsedTime(&milliseconds, start, stop);
+     cudaEventElapsedTime(&milliseconds2, taskStart, taskStop);
+     printf("Time to run kernal: %f ms\n", milliseconds);
+     printf("Time to run task: %f ms\n", milliseconds2);
+
+    #else
+
+  CarveCUDAInner(total_num_voxel, _v_outside.data(), _v_pos_x.data(),
+                 _v_pos_y.data(), _v_pos_z.data(), _v_sdf.data(), _v_update_num.data(),
+                 option_.update_option.voxel_max_update_num, 
+                camera.cam_focal_length.data(), camera.cam_principal_point.data(),
+                update_outside,
+                use_truncation,
+                voxel_update,
+                roi_max.x(), roi_max.y(),
+                roi_min.x(), roi_min.y(),
+                max_sdf, sdf_interp, 
+                sdf.width(), sdf.height(), sdf.data().data(),
+                w2c_matrix);
+    #endif
+
   timer.End();
   LOGI("CarveCUDAInner::Carve main loop %02f\n", timer.elapsed_msec());
 
   return true;
 }
-
-
 
 bool VoxelCarver::Carve(const Camera& camera, const Image1b& silhouette) {
   Image1f sdf(camera.width(), camera.height());
