@@ -13,8 +13,13 @@
 
 #include "vacancy/common.h"
 
+
 namespace vacancy {
 class Camera {
+  public:
+    // @Natalie-Beckwith 2026: needed acces to these members, made public duplicates:
+  Eigen::Vector2f cam_principal_point;
+  Eigen::Vector2f cam_focal_length;
  protected:
   int width_;
   int height_;

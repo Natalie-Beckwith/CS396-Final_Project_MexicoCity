@@ -127,7 +127,7 @@ class VoxelCarver {
   // @Natalie-Beckwith 2026: Rewrite Carve function for CUDA :D
   void CarveCUDAInner(int total_num_voxel, int* outside, float* pos_x,
                     float* pos_y, float* pos_z, float* _sdf, int* update_num,
-                    int voxel_max_update_num, const Camera& camera,
+                    int voxel_max_update_num, const Camera& camera, const float* focal_length, const float* principal_point,
                     float* __w2c, int update_outside, bool use_truncation, int voxel_update,
                     int roi_max_x, int roi_max_y,
                     int roi_min_x, int roi_min_y,
