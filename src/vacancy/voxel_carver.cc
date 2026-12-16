@@ -665,15 +665,12 @@ void CameraProjectCUDA(const float* camera_p,
   image_p[1] = focal_length[1] / camera_p[2] * camera_p[1] + principal_point[1];
 }
 
-void VoxelCarver::CarveCUDAInner(int total_num_voxel, int* outside, float* v_pos_x,
+void CarveCUDAInner(int total_num_voxel, int* outside, float* v_pos_x,
                     float* v_pos_y, float* v_pos_z, float* v_sdf, int* update_num,
-                    int voxel_max_update_num, const Camera& camera, const float* focal_length, const float* principal_point,
-                    float* __w2c, int update_outside, bool use_truncation, int voxel_update,
-                    int roi_max_x, int roi_max_y,
-                    int roi_min_x, int roi_min_y,
-                    float max_sdf, const Eigen::Affine3f& w2c,
-                    int sdf_interp,
-                    int sdf_width, const float* img_sdf, const float* w2c_matrix)
+                    int voxel_max_update_num, const float* focal_length, const float* principal_point, 
+                    int update_outside, bool use_truncation, int voxel_update,
+                    int roi_max_x, int roi_max_y, int roi_min_x, int roi_min_y,
+                    float max_sdf, int sdf_interp, int sdf_width, const float* img_sdf, const float* w2c_matrix)
 {
   // @Natalie-Beckwith 2026: TODO: make arrays to hold x, y, z, coords
 
@@ -697,14 +694,13 @@ void VoxelCarver::CarveCUDAInner(int total_num_voxel, int* outside, float* v_pos
         // Info from: https://docs.w3cub.com/eigen3/topiccuda.html
         // https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/cpp-language-extensions.html#built-in-types
         // float2 image_p_f;
-        Eigen::Vector2f image_p_f;
         // @Natalie-Beckwith 2026: Transform the voxel position from world coordinates to camera coordinates
         // Matrix multiplication
         
         // float3 voxel_pos_c;
 //        Eigen::Vector3f voxel_pos_c = w2c * voxel->pos;
         // do the long matrix multiply
-        Eigen::Vector3f pos (v_pos_x[i], v_pos_y[i], v_pos_z[i]);
+        // Eigen::Vector3f pos (v_pos_x[i], v_pos_y[i], v_pos_z[i]);
         /* @Natalie-Beckwith 2026:
         Eigen stores values in col major order by default, info found from: https://libeigen.gitlab.io/eigen/docs-3.0/TopicStorageOrders.html
         4X4 matrix multiply == w2c
@@ -722,6 +718,7 @@ void VoxelCarver::CarveCUDAInner(int total_num_voxel, int* outside, float* v_pos
         
         */
 
+        // @Natalie-Beckwith 2026: 
         float voxel_pos_c2[4]; 
         
         voxel_pos_c2[0] = w2c_matrix[0] * v_pos_x[i] + w2c_matrix[4] * v_pos_y[i] + w2c_matrix[8] * v_pos_z[i] + w2c_matrix[12];
@@ -731,29 +728,11 @@ void VoxelCarver::CarveCUDAInner(int total_num_voxel, int* outside, float* v_pos
         // voxel_pos_c[3] = w2c_matrix[10] * v_pos_x[i] +  w2c_matrix[11] * v_pos_x[i] + w2c_matrix[12] * v_pos_x[i];
 
         //  @Natalie-Beckwith 2026: w2c is typedef Eigen: : Transform<float, 3, 2> Eigen:: Affine3f, so 3x2 matrix
-        Eigen::Vector3f voxel_pos_c =  w2c * pos;
-
-        // @Natalie-Beckwith 2026: Check that the two methods of transforming the voxel position give the same result
-        if (!(voxel_pos_c2[0] - voxel_pos_c.x() < .00001))
-        {
-          cout << "womp womp...X does not work at " << i << ". :(" << endl;
-          return;
-        }
-
-        if (!(voxel_pos_c2[1] - voxel_pos_c.y() < .00001))
-        {
-          cout << "womp womp...Y does not work at " << i << ". :(" << endl;
-          return;
-        }
-
-        if (!(voxel_pos_c2[2] - voxel_pos_c.z() < .00001))
-        {
-          cout << "womp womp...Z does not work at " << i << ". :(" << endl;
-          return;
-        }
+        // @Natalie-Beckwith 2026: multiplying W2C by voxel position to get its camera coordinates
+        // Eigen::Vector3f voxel_pos_c =  w2c * pos;
 
         // skip if the voxel is in the back of the camera
-        if (voxel_pos_c.z() < 0) {
+        if (voxel_pos_c2[2] < 0) {
           continue;
         }
         
@@ -762,15 +741,8 @@ void VoxelCarver::CarveCUDAInner(int total_num_voxel, int* outside, float* v_pos
         float image_p_f2 [2];
 
         // @Natalie-Beckwith 2026: Project the voxel position to the image plane
-        camera.Project(voxel_pos_c, &image_p_f);
+        // camera.Project(voxel_pos_c, &image_p_f);
         CameraProjectCUDA(voxel_pos_c2, image_p_f2, focal_length, principal_point);
-
-        // @Natalie-Beckwith 2026: Function for projectection of a 3D point in camera coordinates to 2D image coordinates
-        if (!(image_p_f2[0] - image_p_f.x() < .00001) || (!(image_p_f2[1] - image_p_f.y() < 0.00001)))
-        {
-          cout << "womp womp...Projection does not work at " << i << ". :(" << endl;
-          return;
-        }
 
         float dist = InvalidSdf::kVal;
 
@@ -778,8 +750,8 @@ void VoxelCarver::CarveCUDAInner(int total_num_voxel, int* outside, float* v_pos
         // in the image, we handle it based on the update_outside option
  //       if (image_p_f.x() < roi_min.x() || image_p_f.y() < roi_min.y() ||
  //           roi_max.x() < image_p_f.x() || roi_max.y() < image_p_f.y()) {
-          if (image_p_f.x() < roi_min_x || image_p_f.y() < roi_min_y ||
-              roi_max_x < image_p_f.x() || roi_max_y < image_p_f.y()) {
+          if (image_p_f2[0] < roi_min_x || image_p_f2[1] < roi_min_y ||
+              roi_max_x < image_p_f2[0] || roi_max_y < image_p_f2[1]) {
  
 //            if (option_.update_option.update_outside ==
 //                UpdateOutsideImage::kNone) {              
@@ -802,7 +774,7 @@ void VoxelCarver::CarveCUDAInner(int total_num_voxel, int* outside, float* v_pos
 //          dist = interpolate_sdf(image_p_f, sdf, roi_min, roi_max);
 // TODO Bilinear 
           if (sdf_interp == 0) { // SdfInterpolation::kNn
-              dist = SdfInterpolationNnCUDA(image_p_f.x(), image_p_f.y(), img_sdf, sdf_width,
+              dist = SdfInterpolationNnCUDA(image_p_f2[0], image_p_f2[1], img_sdf, sdf_width,
                 roi_min_x, roi_min_y,
                 roi_max_x, roi_max_y); 
           }
@@ -811,7 +783,7 @@ void VoxelCarver::CarveCUDAInner(int total_num_voxel, int* outside, float* v_pos
 //            dist = SdfInterpolationBilinearFlat(image_p_f.x(), image_p_f.y(), sdf_width,
  //             roi_min_x, roi_min_y,
  //             roi_max_x, roi_max_y);
-            dist = SdfInterpolationNnCUDA(image_p_f.x(), image_p_f.y(), img_sdf, sdf_width,
+            dist = SdfInterpolationNnCUDA(image_p_f2[0], image_p_f2[1], img_sdf, sdf_width,
               roi_min_x, roi_min_y,
               roi_max_x, roi_max_y);  
           }
@@ -897,14 +869,13 @@ bool VoxelCarver::CarveCUDA(const Camera& camera, const Eigen::Vector2i& roi_min
   CarveCUDAInner(total_num_voxel, _v_outside.data(), _v_pos_x.data(),
                  _v_pos_y.data(), _v_pos_z.data(), _v_sdf.data(), _v_update_num.data(),
                  option_.update_option.voxel_max_update_num, 
-                camera, camera.cam_focal_length.data(), camera.cam_principal_point.data(),
-                NULL,
+                camera.cam_focal_length.data(), camera.cam_principal_point.data(),
                 update_outside,
                 use_truncation,
                 voxel_update,
                 roi_max.x(), roi_max.y(),
                 roi_min.x(), roi_min.y(),
-                max_sdf, w2c, sdf_interp, sdf.width(), sdf.data().data(), w2c_matrix);
+                max_sdf, sdf_interp, sdf.width(), sdf.data().data(), w2c_matrix);
 
   timer.End();
   LOGI("CarveCUDAInner::Carve main loop %02f\n", timer.elapsed_msec());

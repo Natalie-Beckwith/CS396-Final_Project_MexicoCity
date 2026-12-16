@@ -124,15 +124,6 @@ class VoxelCarver {
   bool Carve(const Camera& camera, const Eigen::Vector2i& roi_min,
              const Eigen::Vector2i& roi_max, const Image1f& sdf);
 
-  // @Natalie-Beckwith 2026: Rewrite Carve function for CUDA :D
-  void CarveCUDAInner(int total_num_voxel, int* outside, float* pos_x,
-                    float* pos_y, float* pos_z, float* _sdf, int* update_num,
-                    int voxel_max_update_num, const Camera& camera, const float* focal_length, const float* principal_point,
-                    float* __w2c, int update_outside, bool use_truncation, int voxel_update,
-                    int roi_max_x, int roi_max_y,
-                    int roi_min_x, int roi_min_y,
-                    float max_sdf, const Eigen::Affine3f& w2c, int sdf_interp,
-                    int sdf_width, const float* img_sdf, const float* w2c_matrix);
   bool CarveCUDA(const Camera& camera, const Eigen::Vector2i& roi_min,
                         const Eigen::Vector2i& roi_max, const Image1f& sdf);
 
