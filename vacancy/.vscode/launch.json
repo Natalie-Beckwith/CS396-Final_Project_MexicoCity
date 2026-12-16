@@ -1,0 +1,12 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+      {
+        "type": "lldb",
+        "request": "launch",
+        "name": "Debug vacancy_examples",
+        "program": "${workspaceFolder}/vacancy/bin/vacancy_examples",
+        "cwd": "${workspaceFolder}/vacancy/bin"
+      }
+    ]
+  }
