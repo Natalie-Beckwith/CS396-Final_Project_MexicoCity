@@ -6,7 +6,7 @@
 #include "vacancy/camera.h"
 
 namespace vacancy {
-
+ focal
 Camera::Camera()
     : width_(-1),
       height_(-1),
@@ -18,7 +18,6 @@ Camera::Camera()
         cam_principal_point.resize(2);
         cam_focal_length.resize(2);
 
-
       }
 
 Camera::~Camera() {}
@@ -27,10 +26,16 @@ Camera::Camera(int width, int height)
     : width_(width),
       height_(height),
       c2w_(Eigen::Affine3d::Identity()),
-      w2c_(Eigen::Affine3d::Identity()) {}
+      w2c_(Eigen::Affine3d::Identity()) {
+        cam_principal_point.resize(2);
+        cam_focal_length.resize(2);
+      }
 
 Camera::Camera(int width, int height, const Eigen::Affine3d& c2w)
-    : width_(width), height_(height), c2w_(c2w), w2c_(c2w_.inverse()) {}
+    : width_(width), height_(height), c2w_(c2w), w2c_(c2w_.inverse()) {
+      cam_principal_point.resize(2);
+      cam_focal_length.resize(2);
+    }
 
 int Camera::width() const { return width_; }
 
