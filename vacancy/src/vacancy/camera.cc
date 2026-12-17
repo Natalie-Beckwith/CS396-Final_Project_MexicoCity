@@ -6,7 +6,7 @@
 #include "vacancy/camera.h"
 
 namespace vacancy {
- focal
+
 Camera::Camera()
     : width_(-1),
       height_(-1),
