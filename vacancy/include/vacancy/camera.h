@@ -12,14 +12,15 @@
 #pragma once
 
 #include "vacancy/common.h"
+#include <vector>
 
 
 namespace vacancy {
 class Camera {
   public:
     // @Natalie-Beckwith 2026: needed acces to these members, made public duplicates:
-  Eigen::Vector2f cam_principal_point;
-  Eigen::Vector2f cam_focal_length;
+ std::vector<float> cam_principal_point; // Eigen Vector2f
+ std::vector<float> cam_focal_length;  // Eigen Vector2f
  protected:
   int width_;
   int height_;

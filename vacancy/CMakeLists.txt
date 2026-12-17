@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.10)
 
 set(PROJECT_NAME vacancy)
+# project(${PROJECT_NAME} LANGUAGES CXX CUDA VERSION 0.0.1 DESCRIPTION "Vacancy: A Voxel Carving implementation in C++")
 project(${PROJECT_NAME} LANGUAGES CXX VERSION 0.0.1 DESCRIPTION "Vacancy: A Voxel Carving implementation in C++")
 
 set(CMAKE_VERBOSE_MAKEFILE TRUE)
@@ -68,6 +69,11 @@ message("VACANCY_USE_OPENMP: ${VACANCY_USE_OPENMP}")
 if(VACANCY_USE_OPENMP)
   add_definitions(-DVACANCY_USE_OPENMP)
 endif()
+
+set(CMAKE_CUDA_STANDARD 14)
+set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --expt-relaxed-constexpr")
+set_source_files_properties(src/vacancy/voxel_carver.cc PROPERTIES LANGUAGE CUDA)
+
 
 set(PUBLIC_LIB_NAME ${PROJECT_NAME})
 add_library(${PUBLIC_LIB_NAME}

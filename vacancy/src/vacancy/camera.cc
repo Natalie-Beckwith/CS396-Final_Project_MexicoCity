@@ -14,7 +14,12 @@ Camera::Camera()
       // This video was very helpful to me: https://www.youtube.com/watch?v=Hz8kz5aeQ44
       c2w_(Eigen::Affine3d::Identity()),
       // @Natalie-Beckwith 2026: The world to camera transformation matrix is initialized to the identity matrix, meaning no transformation
-      w2c_(Eigen::Affine3d::Identity()) {}
+      w2c_(Eigen::Affine3d::Identity()) {
+        cam_principal_point.resize(2);
+        cam_focal_length.resize(2);
+
+
+      }
 
 Camera::~Camera() {}
 

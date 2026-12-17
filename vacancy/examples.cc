@@ -3,155 +3,141 @@
  * All rights reserved.
  */
 
-#include <stdio.h>
+/*
+ * right-handed coordinate system
+ * z:forward, y:down, x:right
+ * same to OpenCV
+ */
 
-#include <fstream>
+#pragma once
 
-#include "vacancy/voxel_carver.h"
+#include "vacancy/common.h"
+#include <vector>
 
-std::vector<std::string> Split(const std::string& input, char delimiter) {
-  std::istringstream stream(input);
-  std::string field;
-  std::vector<std::string> result;
-  while (std::getline(stream, field, delimiter)) {
-    result.push_back(field);
-  }
-  return result;
-}
 
-bool LoadTumFormat(const std::string& path,
-                   std::vector<std::pair<int, Eigen::Affine3d>>* poses) {
-  poses->clear();
+namespace vacancy {
+class Camera {
+  public:
+    // @Natalie-Beckwith 2026: needed acces to these members, made public duplicates:
+ std::vector<float> cam_principal_point; // Eigen Vector2f
+ std::vector<float> cam_focal_length;  // Eigen Vector2f
+ protected:
+  int width_;
+  int height_;
+  Eigen::Affine3d c2w_;  // camera -> world, sometimes called as "pose"
+  Eigen::Affine3d w2c_;
 
-  std::ifstream ifs(path);
+ public:
+  Camera();
+  virtual ~Camera();
+  Camera(int width, int height);
+  Camera(int width, int height, const Eigen::Affine3d& c2w);
+  int width() const;
+  int height() const;
+  const Eigen::Affine3d& c2w() const;
+  const Eigen::Affine3d& w2c() const;
+  void set_size(int width, int height);
+  void set_c2w(const Eigen::Affine3d& c2w);
 
-  std::string line;
-  while (std::getline(ifs, line)) {
-    std::vector<std::string> splited = Split(line, ' ');
-    if (splited.size() != 8) {
-      vacancy::LOGE("wrong tum format\n");
-      return false;
-    }
+  // camera -> image conversion
+  virtual void Project(const Eigen::Vector3f& camera_p,
+                       Eigen::Vector3f* image_p) const = 0;
+  virtual void Project(const Eigen::Vector3f& camera_p,
+                       Eigen::Vector2f* image_p) const = 0;
+  virtual void Project(const Eigen::Vector3f& camera_p,
+                       Eigen::Vector2f* image_p, float* d) const = 0;
 
-    std::pair<int, Eigen::Affine3d> pose;
-    pose.first = std::atoi(splited[0].c_str());
+  // image -> camera conversion
+  // need depth value as input
+  virtual void Unproject(const Eigen::Vector3f& image_p,
+                         Eigen::Vector3f* camera_p) const = 0;
+  virtual void Unproject(const Eigen::Vector2f& image_p, float d,
+                         Eigen::Vector3f* camera_p) const = 0;
 
-    Eigen::Translation3d t;
-    t.x() = std::atof(splited[1].c_str());
-    t.y() = std::atof(splited[2].c_str());
-    t.z() = std::atof(splited[3].c_str());
+  // position emmiting ray
+  virtual void org_ray_c(float x, float y, Eigen::Vector3f* org) const = 0;
+  virtual void org_ray_w(float x, float y, Eigen::Vector3f* org) const = 0;
 
-    Eigen::Quaterniond q;
-    q.x() = std::atof(splited[4].c_str());
-    q.y() = std::atof(splited[5].c_str());
-    q.z() = std::atof(splited[6].c_str());
-    q.w() = std::atof(splited[7].c_str());
+  // ray direction
+  virtual void ray_c(
+      float x, float y,
+      Eigen::Vector3f* dir) const = 0;  // ray in camera coordinate
+  virtual void ray_w(
+      float x, float y,
+      Eigen::Vector3f* dir) const = 0;  // ray in world coordinate
+};
 
-    pose.second = t * q;
+// Pinhole camera model with pixel-scale principal point and focal length
+// Widely used in computer vision community as perspective camera model
+// Valid only if FoV is much less than 180 deg.
+class PinholeCamera : public Camera {
+  Eigen::Vector2f principal_point_;
+  Eigen::Vector2f focal_length_;
 
-    poses->push_back(pose);
-  }
+ public:
+  PinholeCamera();
+  ~PinholeCamera();
+  PinholeCamera(int width, int height);
+  PinholeCamera(int width, int height, float fov_y_deg);
+  PinholeCamera(int width, int height, const Eigen::Affine3d& c2w);
+  PinholeCamera(int width, int height, const Eigen::Affine3d& c2w,
+                float fov_y_deg);
+  PinholeCamera(int width, int height, const Eigen::Affine3d& c2w,
+                const Eigen::Vector2f& principal_point,
+                const Eigen::Vector2f& focal_length);
 
-  return true;
-}
+  // FoV (Field of View) in degree interface is provided for convenience
+  float fov_x() const;
+  float fov_y() const;
+  void set_fov_x(float fov_x_deg);
+  void set_fov_y(float fov_y_deg);
 
-bool LoadTumFormat(const std::string& path,
-                   std::vector<Eigen::Affine3d>* poses) {
-  std::vector<std::pair<int, Eigen::Affine3d>> tmp_poses;
-  bool ret = LoadTumFormat(path, &tmp_poses);
-  if (!ret) {
-    return false;
-  }
+  // pixel-scale principal point and focal length
+  const Eigen::Vector2f& principal_point() const;
+  const Eigen::Vector2f& focal_length() const;
+  void set_principal_point(const Eigen::Vector2f& principal_point);
+  void set_focal_length(const Eigen::Vector2f& focal_length);
 
-  poses->clear();
-  for (const auto& pose_pair : tmp_poses) {
-    poses->push_back(pose_pair.second);
-  }
+  void Project(const Eigen::Vector3f& camera_p,
+               Eigen::Vector3f* image_p) const override;
+  void Project(const Eigen::Vector3f& camera_p,
+               Eigen::Vector2f* image_p) const override;
+  void Project(const Eigen::Vector3f& camera_p, Eigen::Vector2f* image_p,
+               float* d) const override;
+  void Unproject(const Eigen::Vector3f& image_p,
+                 Eigen::Vector3f* camera_p) const override;
+  void Unproject(const Eigen::Vector2f& image_p, float d,
+                 Eigen::Vector3f* camera_p) const override;
+  void org_ray_c(float x, float y, Eigen::Vector3f* org) const override;
+  void org_ray_w(float x, float y, Eigen::Vector3f* org) const override;
+  void ray_c(float x, float y, Eigen::Vector3f* dir) const override;
+  void ray_w(float x, float y, Eigen::Vector3f* dir) const override;
+};
 
-  return true;
-}
+// Orthographic/orthogonal projection camera with no perspective
+// Image coordinate is translated camera coordinate
+// Different from pinhole camera in particular x and y coordinate in image
+class OrthoCamera : public Camera {
+ public:
+  OrthoCamera();
+  ~OrthoCamera();
+  OrthoCamera(int width, int height);
+  OrthoCamera(int width, int height, const Eigen::Affine3d& c2w);
 
-// test by bunny data with 6 views
-int main(int argc, char* argv[]) {
-  (void)argc;
-  (void)argv;
+  void Project(const Eigen::Vector3f& camera_p,
+               Eigen::Vector3f* image_p) const override;
+  void Project(const Eigen::Vector3f& camera_p,
+               Eigen::Vector2f* image_p) const override;
+  void Project(const Eigen::Vector3f& camera_p, Eigen::Vector2f* image_p,
+               float* d) const override;
+  void Unproject(const Eigen::Vector3f& image_p,
+                 Eigen::Vector3f* camera_p) const override;
+  void Unproject(const Eigen::Vector2f& image_p, float d,
+                 Eigen::Vector3f* camera_p) const override;
+  void org_ray_c(float x, float y, Eigen::Vector3f* org) const override;
+  void org_ray_w(float x, float y, Eigen::Vector3f* org) const override;
+  void ray_c(float x, float y, Eigen::Vector3f* dir) const override;
+  void ray_w(float x, float y, Eigen::Vector3f* dir) const override;
+};
 
-  std::string data_dir{"../data/"};
-  std::vector<Eigen::Affine3d> poses;
-  LoadTumFormat(data_dir + "tumpose.txt", &poses);
-
-  vacancy::VoxelCarver carver;
-  vacancy::VoxelCarverOption option;
-
-  // exact mesh bounding box computed in advacne
-  option.bb_min = Eigen::Vector3f(-250.000000f, -344.586151f, -129.982697f);
-  option.bb_max = Eigen::Vector3f(250.000000f, 150.542343f, 257.329224f);
-
-  // add offset to the bounding box to keep boundary clean
-  float bb_offset = 20.0f;
-  option.bb_min[0] -= bb_offset;
-  option.bb_min[1] -= bb_offset;
-  option.bb_min[2] -= bb_offset;
-
-  option.bb_max[0] += bb_offset;
-  option.bb_max[1] += bb_offset;
-  option.bb_max[2] += bb_offset;
-
-  // voxel resolution is 10mm
-  option.resolution = 10.0f;
-
-  carver.set_option(option);
-
-  carver.Init();
-
-  // image size and intrinsic parameters
-  int width = 320;
-  int height = 240;
-  Eigen::Vector2f principal_point(159.3f, 127.65f);
-  Eigen::Vector2f focal_length(258.65f, 258.25f);
-  std::shared_ptr<vacancy::Camera> camera =
-      std::make_shared<vacancy::PinholeCamera>(width, height,
-                                               Eigen::Affine3d::Identity(),
-                                               principal_point, focal_length);
-
-  // @Natalie-Beckwith 2026: public duplicates reassigned to Camera class
-  // Don't have access to members in PinholeCamera class for CUDA
-  camera->cam_principal_point = principal_point;
-  camera->cam_focal_length = focal_length;
-
-  for (size_t i = 0; i < 6; i++) {
-    camera->set_c2w(poses[i]);
-
-    std::string num = vacancy::zfill(i);
-
-    vacancy::Image1b silhouette;
-    silhouette.Load(data_dir + "/mask_" + num + ".png");
-
-    vacancy::Image1f sdf;
-    // Carve() is the main process to update voxels. Corresponds to the fusion
-    // step in KinectFusion
-    carver.Carve(*camera, silhouette, &sdf);
-
-    // save SDF visualization
-    vacancy::Image3b vis_sdf;
-    vacancy::SignedDistance2Color(sdf, &vis_sdf, -1.0f, 1.0f);
-    vis_sdf.WritePng(data_dir + "/sdf_" + num + ".png");
-
-    vacancy::Mesh mesh;
-    // voxel extraction
-    // slow for algorithm itself and saving to disk
-    carver.ExtractVoxel(&mesh);
-    mesh.WritePly(data_dir + "/voxel_" + num + ".ply");
-
-    // marching cubes
-    // smoother and faster
-    carver.ExtractIsoSurface(&mesh, 0.0);
-    mesh.WritePly(data_dir + "/surface_" + num + ".ply");
-
-    // No linear interpolation for marhching cubes, angular surface
-    carver.ExtractIsoSurface(&mesh, 0.0, false);
-    mesh.WritePly(data_dir + "/surface_nointerp_" + num + ".ply");
-  }
-
-  return 0;
-}
+}  // namespace vacancy

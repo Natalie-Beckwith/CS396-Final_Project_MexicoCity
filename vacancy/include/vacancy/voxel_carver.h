@@ -98,13 +98,6 @@ class VoxelCarver {
   std::unique_ptr<VoxelGrid> voxel_grid_;
   
   // @Natalie-Beckwith 2026: Copies from Voxel for CUDA
-  // float* _pos_x[];
-  // float* _pos_y[];
-  // float* _pos_z[];
-  // int* _update_num[];
-  // float* _sdf[];
-  // int* _outside[];
-
   std::vector<float> _v_pos_x;
   std::vector<float> _v_pos_y;
   std::vector<float> _v_pos_z;
