@@ -70,9 +70,9 @@ if(VACANCY_USE_OPENMP)
   add_definitions(-DVACANCY_USE_OPENMP)
 endif()
 
-set(CMAKE_CUDA_STANDARD 14)
-set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --expt-relaxed-constexpr")
-set_source_files_properties(src/vacancy/voxel_carver.cc PROPERTIES LANGUAGE CUDA)
+#set(CMAKE_CUDA_STANDARD 14)
+#set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --expt-relaxed-constexpr")
+#set_source_files_properties(src/vacancy/voxel_carver.cc PROPERTIES LANGUAGE CUDA)
 
 
 set(PUBLIC_LIB_NAME ${PROJECT_NAME})

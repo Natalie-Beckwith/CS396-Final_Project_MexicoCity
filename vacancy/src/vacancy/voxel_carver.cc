@@ -16,7 +16,7 @@ using std::cout;
 using std::endl;
 
 #define GPU1
-#define GPU
+//#define GPU
 #ifdef GPU
 #include "cuComplex.h"
 #include "cuda_runtime.h"
